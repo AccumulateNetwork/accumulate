@@ -213,9 +213,11 @@ func (d *NetSimConfiguration) buildGenesis(inst *Instance, cfg *Config, nodes []
 	}
 	for bvn := range nodes {
 		for node := range nodes[bvn] {
+			// A follower is in the definition, inactive, as a node added
+			// to the network before its promotion is (#4059).
 			m := nodes[bvn][node]
-			n.AddValidator(m.PrivVal[32:], protocol.Directory, true)
-			n.AddValidator(m.PrivVal[32:], fmt.Sprintf("BVN%d", bvn+1), true)
+			n.AddValidator(m.PrivVal[32:], protocol.Directory, m.IsVal)
+			n.AddValidator(m.PrivVal[32:], fmt.Sprintf("BVN%d", bvn+1), m.IsVal)
 		}
 	}
 
