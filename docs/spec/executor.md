@@ -3493,6 +3493,26 @@ So a user signature is not special: it is an ordinary message carrying a
 signature, and the second dispatch exists only because the signature's type
 decides how it is verified.
 
+### A key page's entries keep their indices while its version holds
+
+A signature on a pending transaction is recorded in the signer's active
+signature set against the index of its key's entry on the page, and the set
+treats signatures at one page version as indexing the same entries: a
+signature at the set's version replaces the one at its index, a signature at
+a later version replaces the set. So nothing may move an entry without
+changing the page's version. `UpdateKeyPage` changes it and may reorder.
+`UpdateKey` does not change it, and from v2-canaveral it replaces the entry's
+key hash where the entry stands (`updateKeyInPlaceVersion` in
+`internal/core/execute/v2/chain/update_key.go`). Before v2-canaveral it moved
+the entry to where its new key hash sorted, so a holder who had signed could
+sign again from a second index, and another holder's signature could land at
+the first holder's index.
+
+A page is therefore not necessarily sorted by key hash, and
+`KeyPage.EntryByKeyHash` scans the entries rather than searching them. On a
+sorted page the first match is the entry a binary search finds, so the scan
+is not gated.
+
 ### Account URLs
 
 An account's identity is its URL's host and path (`url.AccountID`): the
