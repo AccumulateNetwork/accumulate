@@ -528,3 +528,42 @@ func TestASoleValidatorThatCannotResumeSaysWhy(t *testing.T) {
 	require.Equal(t, 1, h.count())
 	require.Contains(t, h.last, "executed block record", "the failed check is not named")
 }
+
+// TestATornSoleValidatorSaysWhyItWaits: a store that fails the torn-store
+// check is never taken for a sole validator's own, and the node joins as it
+// always has. When the set in that store is its own key alone, it says why
+// it waits -- its own store failed the check, naming the chain and entry --
+// at the stall pace. Nothing else changes: it does not resume.
+func TestATornSoleValidatorSaysWhyItWaits(t *testing.T) {
+	torn := errors.InvalidRecord.With("store torn: Account.acc://bvn-BVN0.acme/anchors.MainChain: entry 0 of 40 is not held")
+	run := func(t *testing.T, validators int) (*PulledState, *countingHandler, *time.Time) {
+		db, keys := soleStore(t, validators)
+		h := &countingHandler{prefix: "This sole validator cannot resume"}
+		s, err := NewState(StateOptions{Partition: protocol.PartitionUrl("BVN0"), Database: db, Sources: &scriptPeers{gone: true},
+			ExecutedBlock: soleBlock, ValidatorKeyHash: keyHashOf(keys[0]), Torn: torn, Logger: slog.New(h)})
+		require.NoError(t, err)
+		now := time.Unix(1e9, 0)
+		s.now = func() time.Time { return now }
+		return s, h, &now
+	}
+
+	t.Run("sole", func(t *testing.T) {
+		s, h, now := run(t, 1)
+		for i := 0; i < 3; i++ {
+			require.False(t, resumesAfterARound(t, s), "a torn store was resumed onto")
+			*now = now.Add(2 * time.Second)
+		}
+		require.Equal(t, 1, h.count())
+		require.Contains(t, h.last, "torn-store check")
+		require.Contains(t, h.last, "anchors.MainChain: entry 0 of 40")
+		*now = now.Add(stallSayEvery)
+		require.False(t, resumesAfterARound(t, s))
+		require.Equal(t, 2, h.count(), "not said again at the stall pace")
+	})
+
+	t.Run("one of several validators", func(t *testing.T) {
+		s, h, _ := run(t, 3)
+		require.False(t, resumesAfterARound(t, s))
+		require.Zero(t, h.count(), "a torn node that is not the sole validator said it was")
+	})
+}

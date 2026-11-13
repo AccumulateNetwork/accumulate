@@ -767,6 +767,16 @@ func (s *PulledState) Pull(ctx context.Context) error {
 	round.mark("peers-block")
 	s.wait.on("pulling the state")
 
+	// A torn store is never taken for a sole validator's own (ownStore), so
+	// the node goes on to the join as before. If the set in that store is
+	// its own key alone, it says why it waits, at the stall pace: the join
+	// it is in has no peer to finish it. This decides nothing.
+	if s.torn != nil && s.selfKey != ([32]byte{}) && !s.pulled {
+		if sole, err := s.ownSetIsSole(); err == nil && sole {
+			s.saySoleWait("its own store failed the torn-store check, so it joins from peers it does not have: " + s.torn.Error())
+		}
+	}
+
 	// The partition's sole validator never pulls. No peer can sign an
 	// anchor for it, so a pull could never match, and a started pull is
 	// recorded (PullStarted) and would refuse every later resume. It
@@ -1855,6 +1865,14 @@ func (s *PulledState) soleRead() (bool, error) {
 	if s.selfKey == ([32]byte{}) || !s.ownStore || s.pulled {
 		return false, nil
 	}
+	return s.ownSetIsSole()
+}
+
+// ownSetIsSole is soleRead's read: whether the validator set in this node's
+// store is its own key alone. soleRead asks it only of a store that is this
+// node's own; the torn-store line asks it of a store that failed the check,
+// to say, and decides nothing by it.
+func (s *PulledState) ownSetIsSole() (bool, error) {
 	id, ok := protocol.ParsePartitionUrl(s.partition)
 	if !ok {
 		return false, nil
@@ -1954,11 +1972,12 @@ type soleSaid struct {
 }
 
 // saySoleWait says why a sole validator neither resumes nor pulls: claims
-// more than its table holds, a standing claim, or why (a check of Resumable
-// its store failed). Each kind is said at once the first time, then once
-// per stallSayEvery. A changed reason is said at once, and so is a highest
-// claimant this process has not named yet; peers already named taking turns
-// above each other are said at the stall pace, not every round.
+// more than its table holds, a standing claim, or why (a failed check of
+// Resumable, or the torn-store check, which passes its own text). Each kind
+// is said at once the first time, then once per stallSayEvery. A changed
+// reason is said at once, and so is a highest claimant this process has not
+// named yet; peers already named taking turns above each other are said at
+// the stall pace, not every round.
 func (s *PulledState) saySoleWait(why string) {
 	peer, block := s.highestSoleClaim()
 	s.sayMu.Lock()
