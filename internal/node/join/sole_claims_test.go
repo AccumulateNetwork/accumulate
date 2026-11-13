@@ -178,7 +178,8 @@ func TestASoleValidatorsFullClaimTableHoldsUntilRestart(t *testing.T) {
 	}
 
 	t.Run("a follower, then eight peers far beyond it that withdraw", func(t *testing.T) {
-		// The reviewer's input: F's claim must not be pushed out by
+		// A follower F claims a block ahead, then eight other peers claim
+		// far beyond it and withdraw. F's claim must not be pushed out by
 		// eight higher claims that are then withdrawn.
 		f := &scriptPeer{name: "f", block: farAhead}
 		others := many(maxSoleClaims, farAhead+1000)
@@ -364,16 +365,58 @@ func TestASoleValidatorsClaimIsSaidAtTheStallPace(t *testing.T) {
 	a.block++
 	require.False(t, resumesAfterARound(t, s))
 	require.Equal(t, 2, h.count(), "the same peer moving its block was said at once")
-	// Another peer claiming higher is the same state, a claim stands: it
-	// is named in the text, at the stall pace.
+	// Another peer claiming higher, not named before, is said at once and
+	// named; the claim then stands at the stall pace.
 	b := &scriptPeer{name: "b", block: farAhead + 50}
 	s.sources = &scriptPeers{peers: []*scriptPeer{a, b}}
 	require.False(t, resumesAfterARound(t, s))
-	require.Equal(t, 2, h.count(), "a new claiming peer was said before stallSayEvery")
-	*now = now.Add(stallSayEvery)
+	require.Equal(t, 3, h.count(), "a claimant not named before was not said at once")
+	require.Contains(t, h.last, "peer=peer b", "the highest claimant is not named")
+	*now = now.Add(2 * time.Second)
 	require.False(t, resumesAfterARound(t, s))
 	require.Equal(t, 3, h.count())
-	require.Contains(t, h.last, "peer=peer b", "the highest claimant is not named")
+}
+
+// TestASoleValidatorsNewClaimantIsNamedAtOnce: one peer's claim ends and
+// another's starts in the same round. The new claimant, not named before,
+// is said at once, so the last line does not point the operator at the
+// peer whose claim ended.
+func TestASoleValidatorsNewClaimantIsNamedAtOnce(t *testing.T) {
+	a := &scriptPeer{name: "a", block: farAhead}
+	b := &scriptPeer{name: "b", block: soleBlock}
+	s, h, now := soleLogged(t, &scriptPeers{peers: []*scriptPeer{a, b}}, "A peer claims a state ahead", nil)
+	require.False(t, resumesAfterARound(t, s))
+	require.Equal(t, 1, h.count())
+	require.Contains(t, h.last, "peer=peer a")
+	a.block, b.block = soleBlock, farAhead+7
+	*now = now.Add(2 * time.Second)
+	require.False(t, resumesAfterARound(t, s))
+	require.Equal(t, 2, h.count(), "the new claimant was not said at once")
+	require.Contains(t, h.last, "peer=peer b", "the last line names the peer whose claim ended")
+}
+
+// TestASoleValidatorsAlternatingMessagesAreEachPaced: a store that fails a
+// resume check, and a peer whose claim ends and comes back every round. The
+// claim and the failed check are each said once per stallSayEvery, not
+// once per round as they alternate.
+func TestASoleValidatorsAlternatingMessagesAreEachPaced(t *testing.T) {
+	a := &scriptPeer{name: "a", block: farAhead}
+	s, h, now := soleLogged(t, &scriptPeers{peers: []*scriptPeer{a}}, "", func(db *database.Database) {
+		batch := db.Begin(true)
+		require.NoError(t, batch.SystemData("BVN0").ExecutedBlock().Put(soleBlock-1))
+		require.NoError(t, batch.Commit())
+	})
+	for i := 0; i < 20; i++ {
+		require.False(t, resumesAfterARound(t, s))
+		if a.block == farAhead {
+			a.block = soleBlock
+		} else {
+			a.block = farAhead
+		}
+		*now = now.Add(2 * time.Second)
+	}
+	// 40 s, under stallSayEvery: the claim once, the failed check once.
+	require.Equal(t, 2, h.count(), "two alternating messages were said every round")
 }
 
 // TestASoleValidatorsLeapfroggingClaimsAreSaidAtTheStallPace: two peers

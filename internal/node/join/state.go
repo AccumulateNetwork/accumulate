@@ -233,9 +233,9 @@ type PulledState struct {
 	// earlier pull had begun and the store is not torn (soleValidator).
 	// soleClaims is, per peer, the unverified block it named more than
 	// ResumeSlack ahead of a sole validator's own (noteSoleClaim). It is
-	// memory only and lasts for the process. soleSaid and soleSaidKey pace
-	// what a waiting sole validator says (saySoleWait), and unreadSaid what
-	// it says of a failed read of its own set (saySoleUnread).
+	// memory only and lasts for the process. soleSaid paces what a waiting
+	// sole validator says (saySoleWait), and unreadSaid what it says of a
+	// failed read of its own set (saySoleUnread).
 	// soleOverflow is set, for the process, once a claim came that the full
 	// table could not take. round is what this round's peersBlock decided
 	// about sole, for Pull to act on (soleRead). readOwnSet reads the
@@ -244,8 +244,7 @@ type PulledState struct {
 	ownStore     bool
 	soleClaims   map[string]uint64
 	soleOverflow bool
-	soleSaid     time.Time
-	soleSaidKey  string
+	soleSaid     soleSaid
 	unreadSaid   time.Time
 	round        soleRound
 	readOwnSet   func() (*anchorsrc.Authority, error)
@@ -384,10 +383,10 @@ type StateOptions struct {
 	Logger *slog.Logger
 
 	// ValidatorKeyHash is the hash of this node's validator key. A node whose
-	// partition's trusted set is that key alone is its partition's sole
-	// validator: no peer can serve it a state or sign an anchor it does not
-	// sign itself, so it resumes from its own block (soleValidator). Zero,
-	// it is never taken for one.
+	// partition's own committed validator set is that key alone is its
+	// partition's sole validator: no peer can serve it a state or sign an
+	// anchor it does not sign itself, so it resumes from its own block
+	// (soleValidator). Zero, it is never taken for one.
 	ValidatorKeyHash [32]byte
 
 	// BackfillWhen, when set, must return true for the history backfill to
@@ -1942,48 +1941,66 @@ func (s *PulledState) highestSoleClaim() (string, uint64) {
 	return peer, block
 }
 
+// soleSaid is when a waiting sole validator last said each kind of message
+// (saySoleWait). Each kind has its own time, so two kinds that alternate
+// round by round are each said at their own pace. named is the claimants
+// already named in this process, at most maxSoleClaims of them.
+type soleSaid struct {
+	overflow time.Time
+	claim    time.Time
+	why      time.Time
+	whyText  string
+	named    map[string]bool
+}
+
 // saySoleWait says why a sole validator neither resumes nor pulls: claims
 // more than its table holds, a standing claim, or why (a check of Resumable
-// its store failed). It is said at once, then once per stallSayEvery, and at
-// once when the overflow, the standing of a claim, or the reason changes.
-// Which peer claims, and what block, is named in the text and is not a
-// change: peers taking turns above each other would otherwise be said every
-// round.
+// its store failed). Each kind is said at once the first time, then once
+// per stallSayEvery. A changed reason is said at once, and so is a highest
+// claimant this process has not named yet; peers already named taking turns
+// above each other are said at the stall pace, not every round.
 func (s *PulledState) saySoleWait(why string) {
 	peer, block := s.highestSoleClaim()
-	key := "why|" + why
-	switch {
-	case s.soleOverflow:
-		key = "overflow"
-	case block != 0:
-		key = "claim"
-	case why == "":
-		return
-	}
 	s.sayMu.Lock()
 	defer s.sayMu.Unlock()
 	now := s.clock()
-	if key == s.soleSaidKey && now.Sub(s.soleSaid) < stallSayEvery {
-		return
-	}
-	s.soleSaid, s.soleSaidKey = now, key
-	if s.soleOverflow {
+	due := func(at time.Time) bool { return at.IsZero() || now.Sub(at) >= stallSayEvery }
+	said := &s.soleSaid
+	switch {
+	case s.soleOverflow:
+		if !due(said.overflow) {
+			return
+		}
+		said.overflow = now
 		s.log.Warn("More peers than this node tracks claimed a state ahead of this sole validator's own block: "+
 			"it neither resumes nor pulls until it is restarted. If this node was restored from an older backup, restore it "+
 			"from the newer state; if the peers are wrong, stop them and restart this node",
 			"partition", s.partition, "block", s.executed, "tracked", maxSoleClaims, "claims", len(s.soleClaims),
 			"highest-claimed", block, "peer", peer)
-		return
-	}
-	if block != 0 {
+	case block != 0:
+		fresh := !said.named[peer] && len(said.named) < maxSoleClaims
+		if !fresh && !due(said.claim) {
+			return
+		}
+		if fresh {
+			if said.named == nil {
+				said.named = map[string]bool{}
+			}
+			said.named[peer] = true
+		}
+		said.claim = now
 		s.log.Warn("A peer claims a state ahead of this sole validator's own block, and the claim cannot be verified: "+
 			"this node pulls nothing and does not resume until that peer names a block within the slack. If this node was "+
 			"restored from an older backup, restore it from the newer state; if the peer is wrong, stop that peer and restart this node",
 			"partition", s.partition, "block", s.executed, "claimed", block, "peer", peer, "claims", len(s.soleClaims))
-		return
+	case why != "":
+		if why == said.whyText && !due(said.why) {
+			return
+		}
+		said.why, said.whyText = now, why
+		s.log.Warn("This sole validator cannot resume from its own block: "+why,
+			"partition", s.partition, "block", s.executed)
 	}
-	s.log.Warn("This sole validator cannot resume from its own block: "+why,
-		"partition", s.partition, "block", s.executed)
 }
 
 // saySoleUnread says that this node could not read its own validator set,
