@@ -221,10 +221,34 @@ type PulledState struct {
 	// peersJoining is whether the last round that asked the partition's
 	// peers for their block found some refusing as joining, and fewer
 	// serving than the partition's validators need to sign an anchor
-	// (peersBlock; #4466). pulled is whether this process has started a
+	// (peersBlock; #4466), or that this node is its partition's sole
+	// validator and no peer claims a state ahead of its own.
+	// pulled is whether this process has started a
 	// pull: from then its store holds a peer's accounts (Resumable).
 	peersJoining bool
 	pulled       bool
+
+	// selfKey is StateOptions.ValidatorKeyHash, and ownStore whether this
+	// node's store held only its own execution when the join started: no
+	// earlier pull had begun and the store is not torn (soleValidator).
+	// soleClaims is, per peer, the unverified block it named more than
+	// ResumeSlack ahead of a sole validator's own (noteSoleClaim). It is
+	// memory only and lasts for the process. soleSaid and soleSaidKey pace
+	// what a waiting sole validator says (saySoleWait), and unreadSaid what
+	// it says of a failed read of its own set (saySoleUnread).
+	// soleOverflow is set, for the process, once a claim came that the full
+	// table could not take. round is what this round's peersBlock decided
+	// about sole, for Pull to act on (soleRead). readOwnSet reads the
+	// node's own validator set; nil is anchorsrc.FromStore on its store.
+	selfKey      [32]byte
+	ownStore     bool
+	soleClaims   map[string]uint64
+	soleOverflow bool
+	soleSaid     time.Time
+	soleSaidKey  string
+	unreadSaid   time.Time
+	round        soleRound
+	readOwnSet   func() (*anchorsrc.Authority, error)
 
 	// checkedHeld is whether this process has checked the entries the node
 	// already holds on the accounts it takes whole for their messages
@@ -359,6 +383,13 @@ type StateOptions struct {
 
 	Logger *slog.Logger
 
+	// ValidatorKeyHash is the hash of this node's validator key. A node whose
+	// partition's trusted set is that key alone is its partition's sole
+	// validator: no peer can serve it a state or sign an anchor it does not
+	// sign itself, so it resumes from its own block (soleValidator). Zero,
+	// it is never taken for one.
+	ValidatorKeyHash [32]byte
+
 	// BackfillWhen, when set, must return true for the history backfill to
 	// run, besides this partition being ACTIVE: the daemon hands in "every
 	// partition this node runs is ACTIVE". History is collected after the
@@ -412,6 +443,7 @@ func NewState(opts StateOptions) (*PulledState, error) {
 		repairLog:    newRepairs(log, opts.RepairLog),
 		executed:     opts.ExecutedBlock,
 		anchorWait:   opts.AnchorWait,
+		selfKey:      opts.ValidatorKeyHash,
 	}
 	if s.anchorWait <= 0 {
 		s.anchorWait = DefaultAnchorWait
@@ -450,6 +482,16 @@ func NewState(opts StateOptions) (*PulledState, error) {
 		return nil, errors.UnknownError.WithFormat(
 			"this node cannot say who %v's validators are, so it cannot verify anything it pulls: %w",
 			opts.Partition, err)
+	}
+
+	// Whether the store is this node's own execution, for soleValidator: it
+	// reads the validator set this node executed, which a started pull may
+	// have overwritten with a peer's.
+	if opts.Torn == nil {
+		s.ownStore, err = noPullStarted(opts.Database, opts.Partition)
+		if err != nil {
+			return nil, errors.UnknownError.Wrap(err)
+		}
 	}
 
 	// The partition's OWN anchors, collected from its validators: each
@@ -725,6 +767,30 @@ func (s *PulledState) Pull(ctx context.Context) error {
 	peer, err := s.peersBlock(ctx)
 	round.mark("peers-block")
 	s.wait.on("pulling the state")
+
+	// The partition's sole validator never pulls. No peer can sign an
+	// anchor for it, so a pull could never match, and a started pull is
+	// recorded (PullStarted) and would refuse every later resume. It
+	// resumes from its own block, or, while a peer's claim of a state ahead
+	// of it stands or its store fails a check of the resume, it waits and
+	// says why. Whether any peer answered this round does not matter: a
+	// claim outlives a peer that stops answering. Sole is the answer
+	// peersBlock read for this round, not a second read, and a read that
+	// failed is not "not sole".
+	if r := s.round; r.err != nil {
+		s.saySoleUnread(r.err)
+		return nil
+	} else if r.sole {
+		_, ok, why := s.resumable()
+		if ok {
+			s.log.Info("This node is its partition's sole validator; resuming from its own block",
+				"partition", s.partition, "block", s.executed)
+			return nil
+		}
+		s.saySoleWait(why)
+		return nil
+	}
+
 	if err != nil {
 		// No peer could say where the partition is. Nothing is lost by
 		// waiting: the records are read from where they stopped.
@@ -1634,8 +1700,23 @@ type peersAt struct {
 func (s *PulledState) peersBlock(ctx context.Context) (peersAt, error) {
 	s.peersJoining = false
 	s.wait.on(stepPeersBlock)
+	// Decided once, for the round: Pull acts on this answer, not on a
+	// second read. A node that cannot tell keeps the claims as a sole one
+	// would, and resumes nothing.
+	sole, soleErr := s.soleRead()
+	s.round = soleRound{sole: sole, err: soleErr}
+	track := sole || soleErr != nil
 	srcs, _, err := s.sources.For(ctx, s.partition.JoinPath(protocol.Ledger))
 	if err != nil {
+		// The partition's sole validator has no peer to join from: there
+		// is nothing to join from, unless a claim of an earlier round
+		// stands. A peer gone from discovery does not end its claim.
+		// The defer below is not registered yet, so peersHighest is set
+		// here too.
+		s.peersJoining = sole && !s.soleHeld()
+		if track {
+			s.peersHighest = 0
+		}
 		return peersAt{}, errors.UnknownError.WithFormat("find the partition's peers: %w", err)
 	}
 	floor := s.tracker.LatestObservedBlock()
@@ -1648,12 +1729,26 @@ func (s *PulledState) peersBlock(ctx context.Context) (peersAt, error) {
 	var joining, other int
 	var highest uint64
 	defer func() {
-		s.peersJoining = joining > 0 && uint64(other) < s.signingThreshold()
+		// The sole validator has nothing to join from either, while no
+		// peer's claim of a state ahead of its own stands (noteSoleClaim):
+		// the node then neither resumes nor pulls (Pull). Its claims, not
+		// peersHighest, are what a joining reply's block counts in.
+		if track {
+			s.peersJoining = sole && !s.soleHeld()
+		} else {
+			s.peersJoining = joining > 0 && uint64(other) < s.signingThreshold()
+		}
 		s.peersHighest = highest
+		if track {
+			s.peersHighest = 0
+		}
 	}()
 	for _, src := range srcs {
 		s.wait.on(stepPeersBlock, "peer", src)
 		n, err := ledgerIndexOf(ctx, src, s.partition)
+		if track {
+			s.noteSoleClaim(fmt.Sprint(src), n, err)
+		}
 		switch {
 		case nodestate.IsJoiningRefusal(err):
 			joining++
@@ -1713,6 +1808,218 @@ func (s *PulledState) signingThreshold() uint64 {
 		return 1
 	}
 	return set.Threshold
+}
+
+// soleValidator reports whether this node is its partition's only validator.
+// Such a node holds every signature its partition needs and no peer can sign
+// an anchor for it, so a join from peers can never match: it resumes from its
+// own committed block (Resumable).
+//
+// It does not resume while a peer claims a state ahead of its own: a node
+// restored from an older backup must not sign again the blocks after its own
+// that its followers and the Directory already hold. The claim is a peer's
+// unauthenticated answer, a served ledger's index or the block a joining
+// refusal names, and nothing checks it against a block signed with this
+// node's own key. Claims are kept per peer, in memory, and each ends only
+// when its peer names a block within ResumeSlack; a restart clears them. At
+// most maxSoleClaims are kept and none is evicted: a claim the full table
+// cannot take holds the node until it is restarted (noteSoleClaim).
+//
+// Deciding this reads the node's own validator set on every node that has a
+// validator key and its own store, one of several validators included. A
+// round whose read fails is held on any such node: it neither pulls nor
+// resumes, and says so once per stallSayEvery (soleRead, saySoleUnread).
+//
+// The set is the one in this node's own committed state -- the network
+// definition at its last executed block -- and not the trusted record the
+// join verifies anchors by. That record moves only on a state proven by other
+// validators' anchors, which a sole validator never has, so it would miss a
+// key rotation or validators added that the node itself executed. The store
+// is read only while it is this node's own: no pull began in an earlier
+// process (ownStore) or in this one (pulled), so no peer's account is in it.
+func (s *PulledState) soleValidator() bool {
+	sole, err := s.soleRead()
+	return sole && err == nil
+}
+
+// A soleRound is one round's answer to soleRead.
+type soleRound struct {
+	sole bool
+	err  error
+}
+
+// soleRead is soleValidator, telling "the store says this node is not the
+// sole validator" (false, nil) from "the store could not be read" (false,
+// err). A node with no key, or whose store is not its own, is not sole, and
+// nothing is read for it.
+func (s *PulledState) soleRead() (bool, error) {
+	if s.selfKey == ([32]byte{}) || !s.ownStore || s.pulled {
+		return false, nil
+	}
+	id, ok := protocol.ParsePartitionUrl(s.partition)
+	if !ok {
+		return false, nil
+	}
+	read := s.readOwnSet
+	if read == nil {
+		read = func() (*anchorsrc.Authority, error) { return anchorsrc.FromStore(s.db, s.partition) }
+	}
+	own, err := read()
+	if err != nil {
+		return false, errors.UnknownError.WithFormat("read this node's own validator set: %w", err)
+	}
+	set, err := own.SetFor(id)
+	if err != nil {
+		// The definition this node executed names no such partition: the
+		// store says, and it does not say this node is its only validator.
+		return false, nil
+	}
+	return set.Size() == 1 && set.MaySign(s.selfKey[:]), nil
+}
+
+// maxSoleClaims bounds the peers whose claims a sole validator keeps, since
+// the replies are unauthenticated. A claim is never evicted: one the full
+// table cannot take sets soleOverflow, which holds the node until restart.
+const maxSoleClaims = 8
+
+// soleHeld reports whether a sole validator is held: a claim stands, or one
+// came that the table could not take.
+func (s *PulledState) soleHeld() bool {
+	return len(s.soleClaims) > 0 || s.soleOverflow
+}
+
+// noteSoleClaim takes one peer's answer to a sole validator's ledger read.
+// A block more than ResumeSlack ahead of the node's own -- a served ledger's,
+// or the one a joining refusal names -- is a claim nothing can verify (no
+// other validator signs an anchor), and it stands for the life of the
+// process until THAT peer names a block within the slack, served or joining.
+// A timeout, a busy answer, any other error, a joining refusal that names no
+// block, or the peer leaving discovery does not end it. Nothing is written:
+// a restart clears every claim, which is the operator's override.
+func (s *PulledState) noteSoleClaim(peer string, n uint64, err error) {
+	switch {
+	case err == nil:
+	case nodestate.IsJoiningRefusal(err):
+		var ok bool
+		if n, ok = nodestate.JoiningExecuted(err); !ok {
+			return
+		}
+	default:
+		return
+	}
+	if n <= s.executed+ResumeSlack {
+		delete(s.soleClaims, peer)
+		return
+	}
+	if old, ok := s.soleClaims[peer]; ok {
+		// Its own peer may raise its claim, never lower it.
+		if n > old {
+			s.soleClaims[peer] = n
+		}
+		return
+	}
+	if len(s.soleClaims) >= maxSoleClaims {
+		// Never evicted: a claim that cannot be kept holds the node for
+		// the process, whatever the table holds from here.
+		s.soleOverflow = true
+		return
+	}
+	if s.soleClaims == nil {
+		s.soleClaims = map[string]uint64{}
+	}
+	s.soleClaims[peer] = n
+}
+
+// highestSoleClaim is the highest standing claim and the peer that made it.
+func (s *PulledState) highestSoleClaim() (string, uint64) {
+	var peer string
+	var block uint64
+	for p, b := range s.soleClaims {
+		if b > block || b == block && p < peer {
+			peer, block = p, b
+		}
+	}
+	return peer, block
+}
+
+// saySoleWait says why a sole validator neither resumes nor pulls: claims
+// more than its table holds, a standing claim, or why (a check of Resumable
+// its store failed). It is said at once, then once per stallSayEvery, and at
+// once when the overflow, the standing of a claim, or the reason changes.
+// Which peer claims, and what block, is named in the text and is not a
+// change: peers taking turns above each other would otherwise be said every
+// round.
+func (s *PulledState) saySoleWait(why string) {
+	peer, block := s.highestSoleClaim()
+	key := "why|" + why
+	switch {
+	case s.soleOverflow:
+		key = "overflow"
+	case block != 0:
+		key = "claim"
+	case why == "":
+		return
+	}
+	s.sayMu.Lock()
+	defer s.sayMu.Unlock()
+	now := s.clock()
+	if key == s.soleSaidKey && now.Sub(s.soleSaid) < stallSayEvery {
+		return
+	}
+	s.soleSaid, s.soleSaidKey = now, key
+	if s.soleOverflow {
+		s.log.Warn("More peers than this node tracks claimed a state ahead of this sole validator's own block: "+
+			"it neither resumes nor pulls until it is restarted. If this node was restored from an older backup, restore it "+
+			"from the newer state; if the peers are wrong, stop them and restart this node",
+			"partition", s.partition, "block", s.executed, "tracked", maxSoleClaims, "claims", len(s.soleClaims),
+			"highest-claimed", block, "peer", peer)
+		return
+	}
+	if block != 0 {
+		s.log.Warn("A peer claims a state ahead of this sole validator's own block, and the claim cannot be verified: "+
+			"this node pulls nothing and does not resume until that peer names a block within the slack. If this node was "+
+			"restored from an older backup, restore it from the newer state; if the peer is wrong, stop that peer and restart this node",
+			"partition", s.partition, "block", s.executed, "claimed", block, "peer", peer, "claims", len(s.soleClaims))
+		return
+	}
+	s.log.Warn("This sole validator cannot resume from its own block: "+why,
+		"partition", s.partition, "block", s.executed)
+}
+
+// saySoleUnread says that this node could not read its own validator set,
+// so the round neither resumes nor pulls: at once, then once per
+// stallSayEvery. It is paced on its own, so rounds whose read fails between
+// rounds that say a claim reset neither message's pace.
+func (s *PulledState) saySoleUnread(err error) {
+	s.sayMu.Lock()
+	defer s.sayMu.Unlock()
+	now := s.clock()
+	if !s.unreadSaid.IsZero() && now.Sub(s.unreadSaid) < stallSayEvery {
+		return
+	}
+	s.unreadSaid = now
+	s.log.Warn("This node could not read its own validator set, so it cannot tell whether it is its partition's sole validator: "+
+		"this round it neither resumes nor pulls",
+		"partition", s.partition, "block", s.executed, "error", err)
+}
+
+// noPullStarted reports whether the store records no pull begun and not
+// handed off (PullStarted).
+func noPullStarted(db *database.Database, partition *url.URL) (bool, error) {
+	id, ok := protocol.ParsePartitionUrl(partition)
+	if !ok {
+		return false, nil
+	}
+	batch := db.Begin(false)
+	defer batch.Discard()
+	started, err := batch.SystemData(id).PullStarted().Get()
+	switch {
+	case errors.Is(err, errors.NotFound):
+		return true, nil
+	case err != nil:
+		return false, errors.UnknownError.WithFormat("read whether a pull started: %w", err)
+	}
+	return started == 0, nil
 }
 
 // TrustedVersion is the network definition version this join verifies
@@ -1899,14 +2206,29 @@ func (s *PulledState) lastCompleteFields() []any {
 //     (PullStarted), and the record the executor writes with every block
 //     names the block the ledger does.
 func (s *PulledState) Resumable() (uint64, bool) {
+	n, ok, _ := s.resumable()
+	return n, ok
+}
+
+// resumable is Resumable, with the check that refused said for a sole
+// validator (saySoleWait); empty when it is a check that says itself or one
+// a sole validator does not wait on in silence.
+func (s *PulledState) resumable() (uint64, bool, string) {
 	if s.torn != nil {
 		// A torn store is no block's state: the head of some chain names
 		// records the store does not hold, and a node that resumed onto it
 		// failed every block it produced (#4507). It joins instead.
-		return 0, false
+		return 0, false, "the store is torn"
 	}
-	if !s.peersJoining || s.pulled || s.sync != nil || s.repairFrom != 0 || s.executed == 0 {
-		return 0, false
+	switch {
+	case !s.peersJoining:
+		return 0, false, ""
+	case s.pulled, s.sync != nil:
+		return 0, false, "a pull has started in this process"
+	case s.repairFrom != 0:
+		return 0, false, "a repair is pending"
+	case s.executed == 0:
+		return 0, false, "this node has executed no block of its own"
 	}
 	if s.executed <= protocol.GenesisBlock {
 		// Genesis is not a block of this node's own (#4304). A node here has
@@ -1929,7 +2251,7 @@ func (s *PulledState) Resumable() (uint64, bool) {
 			s.log.Info("Fewer of this partition's validators serve than sign an anchor, and this node has no block of its own to resume from: no state can be proven to it; collecting",
 				append([]any{"partition", s.partition, "block", s.executed}, s.lastCompleteFields()...)...)
 		}
-		return 0, false
+		return 0, false, ""
 	}
 	if s.peersHighest > s.executed+ResumeSlack {
 		// A peer holds a state further ahead than consensus can replay to
@@ -1951,29 +2273,37 @@ func (s *PulledState) Resumable() (uint64, bool) {
 				"partition", s.partition, "block", s.executed, "peers-highest", s.peersHighest)
 		}
 		s.sayMu.Unlock()
-		return 0, false
+		return 0, false, ""
 	}
 	id, ok := protocol.ParsePartitionUrl(s.partition)
 	if !ok {
-		return 0, false
+		return 0, false, "the partition is not one"
 	}
 	batch := s.db.Begin(false)
 	defer batch.Discard()
 	started, err := batch.SystemData(id).PullStarted().Get()
 	switch {
 	case errors.Is(err, errors.NotFound):
-	case err != nil || started != 0:
-		return 0, false
+	case err != nil:
+		return 0, false, fmt.Sprintf("its pull-started record cannot be read: %v", err)
+	case started != 0:
+		return 0, false, fmt.Sprintf("its pull-started record names block %d: an earlier pull did not hand off", started)
 	}
 	executed, err := batch.SystemData(id).ExecutedBlock().Get()
-	if err != nil || executed != s.executed {
-		return 0, false
+	switch {
+	case err != nil:
+		return 0, false, fmt.Sprintf("its executed block record cannot be read: %v", err)
+	case executed != s.executed:
+		return 0, false, fmt.Sprintf("its executed block record names block %d, not %d", executed, s.executed)
 	}
 	ledger, err := readExecutedBlock(s.db, s.partition)
-	if err != nil || ledger != s.executed {
-		return 0, false
+	switch {
+	case err != nil:
+		return 0, false, fmt.Sprintf("its ledger cannot be read: %v", err)
+	case ledger != s.executed:
+		return 0, false, fmt.Sprintf("its ledger names block %d, not %d", ledger, s.executed)
 	}
-	return s.executed, true
+	return s.executed, true, ""
 }
 
 // markPullStarted records that a pull is about to write a peer's state into

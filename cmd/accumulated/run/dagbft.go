@@ -609,8 +609,11 @@ func (s *DAGBFTService) start(inst *Instance) error {
 			// able to answer this question the moment the join starts
 			// (#4295).
 			ExecutedBlock: lastBlock,
-			Logger:        slog.Default(),
-			Torn:          torn,
+			// Whose key this node signs with: a partition whose trusted set
+			// is this key alone has no peer to join from.
+			ValidatorKeyHash: sha256.Sum256(validatorKey[32:]),
+			Logger:           slog.Default(),
+			Torn:             torn,
 			// Each failure the join names is appended here, for an operator
 			// to repair offline what the node could not (executor spec,
 			// "Sync", §3b).

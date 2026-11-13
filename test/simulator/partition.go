@@ -9,6 +9,7 @@ package simulator
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"sort"
@@ -122,7 +123,8 @@ func (p *Partition) RestartNode(i int) {
 			},
 			node: n,
 		},
-		ExecutedBlock: last,
+		ExecutedBlock:    last,
+		ValidatorKeyHash: sha256.Sum256(n.privValKey[32:]),
 	})
 	if err != nil {
 		panic(fmt.Errorf("restart node %d of %s: prepare the join: %w", i, p.ID, err))
