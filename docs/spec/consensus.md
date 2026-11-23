@@ -1699,6 +1699,24 @@ directory records no handed groups, so it
 reports no floor and prunes at the frontier. The checkpoint copies only the
 window it keeps, from 2 × `RescueWindow` below its leader.
 
+**Ordering waits for the executor before the DAG forgets the tail** (#4625).
+The DAG collects every round more than `DAGGCDepth` behind the frontier, and
+the checkpoint for a group needs the DAG from its tail floor (the leader
+round less `RescueWindow` + `WeakLinkWindow`) up. So a node with a state
+directory orders no further while the frontier is more than
+`DAGGCDepth` − 2 × `RescueWindow` rounds (1,936 by default; 16 at the minimum
+depth) past the leader of the oldest group handed to the executor and not
+yet produced (`Node.maxLead`, `Node.awaitLead`, read afresh after the trim
+of handed groups above); the checkpoint that takes that group off the list
+lets ordering go on. This changes when groups are handed over, never which.
+A joining node, which takes no checkpoint for the groups it buffers or for
+the handoff's, lists them off instead (`Node.Handled`) and does not wait; a
+halted node waits. The wait does not stop the frontier: the DAG still
+collects behind it while ordering waits, so a checkpoint whose tail has been
+collected is not taken either (`CheckpointAt` returns nil, as for a leader
+below the dropped groups; DIFFERENCES C28) — a checkpoint without its tail
+restores a node that orders differently.
+
 **A restart reloads the DAG it stopped with** (#4448). The DAG lives in
 memory, and a header needs a quorum of the previous round's certificates as
 parents: a partition restarted as a whole otherwise holds no parent anywhere
