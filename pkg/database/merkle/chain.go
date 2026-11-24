@@ -724,10 +724,43 @@ func getMerkleStateIntermediate(m *State, hash []byte, height int64) (left, righ
 // 20261002T145702Z, #4507). It reports the first record found wanting, and
 // nil for a store whose head is backed. Reads are of positional records and so
 // reach history when the window does not answer.
+//
+// A chain a snapshot restored -- genesis restores every chain that way --
+// holds its restored entries in the head, Tail records and mark points, with
+// no Element records, and RestoredAt records the count it was restored at.
+// The entries below that count need only read (Entry); every entry at or
+// above it must have its Element record. A chain with no RestoredAt record,
+// grown from its first entry or restored before the record existed, is
+// checked as before: every entry of the window must have its Element record.
+// A record above the head is reported: it was not written with the head.
+//
+// An entry with its Element record must also have its ElementIndex record,
+// or IndexOf answers "no" for it where peers answer "yes". The index names
+// where a hash was last written, so only its presence is checked: a chain
+// that repeats a hash (a root or signature chain) indexes the later position.
+// ElementIndex is keyed by hash, not position, so a store with a window must
+// be read through a deep view (join.CheckStore does).
 func (m *Chain) CheckRecords(newest int64) error {
 	head, err := m.Head().Get()
 	if err != nil {
 		return errors.UnknownError.WithFormat("%v: load head: %w", m.key, err)
+	}
+	restored, err := m.RestoredAt().Get()
+	switch {
+	case err == nil:
+	case errors.Is(err, errors.NotFound):
+		restored = 0
+	default:
+		return errors.UnknownError.WithFormat("%v: load the restored count: %w", m.key, err)
+	}
+	if restored > uint64(head.Count) {
+		// A restore records the count its head had, and the head only grows:
+		// a record above the head was not written with it, and would exempt
+		// entries appended since. Checked before an empty chain returns: a
+		// restore that left a chain empty clears its record in the record
+		// commit, so a kill before that commit leaves the old record over an
+		// empty head.
+		return errors.InvalidRecord.WithFormat("%v: restored at %d, above the head at %d", m.key, restored, head.Count)
 	}
 	if head.Count == 0 {
 		return nil
@@ -759,8 +792,20 @@ func (m *Chain) CheckRecords(newest int64) error {
 		from = 0
 	}
 	for i := from; i < head.Count; i++ {
-		if _, err := m.Element(uint64(i)).Get(); err != nil {
+		if uint64(i) < restored {
+			// Restored from a snapshot: held by the head, a Tail chunk or a
+			// mark point, without an Element record.
+			if _, err := m.Entry(i); err != nil {
+				return errors.InvalidRecord.WithFormat("%v: restored entry %d of %d is not held: %w", m.key, i, head.Count, err)
+			}
+			continue
+		}
+		hash, err := m.Element(uint64(i)).Get()
+		if err != nil {
 			return errors.InvalidRecord.WithFormat("%v: element %d of %d is missing: %w", m.key, i, head.Count, err)
+		}
+		if _, err := m.ElementIndex(hash).Get(); err != nil {
+			return errors.InvalidRecord.WithFormat("%v: element %d of %d is not indexed: %w", m.key, i, head.Count, err)
 		}
 	}
 	return nil

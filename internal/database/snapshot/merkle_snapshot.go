@@ -79,7 +79,29 @@ func (c *Chain) RestoreSnapshot(s *database.MerkleManager) error {
 	}
 
 	err = c.RestoreMarkPointRange(s, 0, len(c.MarkPoints))
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+
+	err = c.RecordRestoredCount(s)
 	return errors.UnknownError.Wrap(err)
+}
+
+// RecordRestoredCount writes the count the chain was restored at
+// (RestoredAt): the entries below it have no Element records, and
+// CheckRecords exempts them and only them. A record means the chain's restore
+// completed, so the caller writes it after every commit that restore needs
+// (the head, the mark points, and for a system account the hash index), never
+// with the head when commits follow it.
+func (s *Chain) RecordRestoredCount(c *database.MerkleManager) error {
+	if s.Head == nil || s.Head.Count == 0 {
+		return nil
+	}
+	err := c.RestoredAt().Put(uint64(s.Head.Count))
+	if err != nil {
+		return errors.UnknownError.WithFormat("store the restored count: %w", err)
+	}
+	return nil
 }
 
 func (s *Chain) RestoreHead(c *database.MerkleManager) error {
@@ -103,6 +125,8 @@ func (s *Chain) RestoreHead(c *database.MerkleManager) error {
 		return errors.UnknownError.WithFormat("store head: %w", err)
 	}
 
+	// The restored count is written later (RecordRestoredCount): mark points
+	// and the hash index may commit after the head.
 	return nil
 }
 
