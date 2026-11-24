@@ -1992,7 +1992,12 @@ takes one exit from that, and only when both of these hold:
    the block path writes (`join.CheckStore`), such a node never resumes; it
    says so, joins from its peers, and is counted
    (`accumulate_join_store_torn`). Run 20261002T145702Z: two validators that
-   resumed onto torn stores failed every block they produced (#4507).
+   resumed onto torn stores failed every block they produced (#4507). The
+   entries a snapshot restored (genesis restores every chain so) have no
+   element records and are not missing ones: the restore records each
+   chain's count (`RestoredAt`, a node-local record), and only the entries
+   below it are exempt, held by the head, a Tail chunk or a mark point; every
+   entry at or above it must have its element.
 
 Then the node resumes: consensus leaves collecting where the node's own
 checkpoint put it — the position that produced its last block (consensus.md,
