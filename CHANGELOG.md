@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.6.10
+
+The Kermit faucet fix. It touches only the faucet, in the API: no executor
+version change, no encoding change; 1.4.6.9 and this release interoperate.
+
+- The faucet keeps its signer timestamp ahead of other signers and recovers
+  from rejections (#4653)
+  - The faucet read its key's LastUsedOn once at startup and only added 1
+    per request. One outside signature with a millisecond timestamp stalled
+    it until a restart; Kermit's faucet was down from 2026-11-23.
+  - It now signs with max(last + 1, now in ms). On badTimestamp or
+    badSignerVersion it reads the signer again and retries once.
+  - A refused submission is an error to the caller instead of `code: ok`
+    with the error only in the message.
+
 ## 1.4.6.9
 
 Three more missing-field panics of the kind that took Kermit down, found by
