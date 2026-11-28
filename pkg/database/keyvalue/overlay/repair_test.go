@@ -81,7 +81,9 @@ func TestRepairOnHit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, value, got)
 
-	require.False(t, has(t, a, key), "repair must not be visible before the write lands")
+	// The repair is asynchronous, so whether it has landed by now is a race;
+	// only that it lands is checked. (An assertion that it had not landed yet
+	// failed whenever the worker won, 35 in 200 runs under -race.)
 	waitFor(t, func() bool { return has(t, a, key) })
 }
 
