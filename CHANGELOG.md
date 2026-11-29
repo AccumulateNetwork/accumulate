@@ -1,8 +1,56 @@
 # Changelog
 
+## 1.4.6.10
+
+The Kermit faucet fix. It touches only the faucet, in the API: no executor
+version change, no encoding change; 1.4.6.9 and this release interoperate.
+
+- The faucet keeps its signer timestamp ahead of other signers and recovers
+  from rejections (#4653)
+  - The faucet read its key's LastUsedOn once at startup and only added 1
+    per request. One outside signature with a millisecond timestamp stalled
+    it until a restart; Kermit's faucet was down from 2026-11-23.
+  - It now signs with max(last + 1, now in ms). On badTimestamp or
+    badSignerVersion it reads the signer again and retries once.
+  - A refused submission is an error to the caller instead of `code: ok`
+    with the error only in the message.
+
+## 1.4.6.9
+
+Three more missing-field panics of the kind that took Kermit down, found by
+sweeping every user transaction with each field cleared. No executor version
+change, no encoding change; 1.4.6.8 and this release interoperate.
+
+- Missing URLs in CreateIdentity and in additional authorities are refused (#4646)
+  - A CreateIdentity with no URL panicked while its signature was validated,
+    halting the node that received it.
+  - A create transaction listing an authority with no URL panicked while the
+    block executed, halting every validator on the same block.
+  - A transaction header naming an authority with no URL panicked while the
+    block executed.
+  - `TestNilRequiredFields` sends every user transaction with each field
+    cleared, and fails on any panic.
+
+## 1.4.6.8
+
+A validation-hardening release. No executor version change, no encoding change;
+1.4.6.7 and this release interoperate.
+
+- A TransferCredits recipient with no URL is refused (#4646)
+  - The check read the recipient's URL without testing for nil, so such a
+    transaction panicked in CheckTx and the node shut down. One resubmitted
+    transaction kept Kermit down from 2026-11-11. It is now refused as a bad
+    request, as SendTokens and IssueTokens already do.
+
+- Validation hardening (#4572)
+  - Message validation refuses a message that lacks a field it is named,
+    routed or executed by, instead of failing while reading it.
+  - Anchors are checked for the fields their validation reads before those
+    fields are used.
+
 ## 1.4.6.7
 
-The release Kermit runs. A devnet can now turn on the BPT history retention
+The release Kermit ran until 1.4.6.8. A devnet can now turn on the BPT history retention
 that AIP-58 historical answers need. No executor version change, no encoding
 change; 1.4.6.6 and this release interoperate.
 
