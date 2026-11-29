@@ -66,7 +66,7 @@ var flagShards = flag.Int("shards", 32, "key ranges walked in parallel (at most 
 var flagLedger = flag.Bool("ledger", false, "report the last block each archive's own system ledger records, and exit")
 var flagCheck = flag.String("check", "", "a sidecar to check: report how much of each account's main chain (the arguments) reads with and without it, and exit")
 var flagSurvey = flag.String("survey", "", "a CometBFT block store: sample -accounts' block ledgers from the archive argument and report which chain entries are messages of their block, and exit")
-var flagAccounts = flag.String("accounts", "", "an account list, one URL per line (for -survey)")
+var flagAccounts = flag.String("accounts", "", "an account list, one URL per line (for -survey, -check)")
 var flagSample = flag.Int("sample", 2000, "block ledgers to sample (for -survey)")
 var flagWindow = flag.Int("window", 0, "blocks to search back for an entry missing from its block (for -survey)")
 var flagSearch = flag.Int("search", 50, "misses per chain kind to search back for (for -survey)")
@@ -78,9 +78,9 @@ var flagRebuild = flag.Bool("rebuild", false, "rebuild every main, signature and
 var flagProfile = flag.String("cpuprofile", "", "write a CPU profile here")
 var flagMerge = flag.String("merge", "", "a store to copy into -out (a sidecar), and exit")
 var flagIdentify = flag.String("identify", "", "a lost list: name every lost key the partition's model can name (-partition, -height), writing to -out, and exit")
-var flagPartition = flag.String("partition", "", "the partition (for -identify)")
+var flagPartition = flag.String("partition", "", "the partition (for -identify, -check)")
 var flagHeight = flag.Uint64("height", 0, "the partition's last block (for -identify)")
-var flagSidecar = flag.String("sidecar", "", "the sidecar; a lost key it now holds is not lost (for -identify)")
+var flagSidecar = flag.String("sidecar", "", "the sidecar; a lost key it now holds is not lost (for -identify, -where)")
 var flagInspect = flag.String("inspect", "", "a key list: report the archive's index entry for each (version, log position, length), and exit")
 var flagHeightAt = flag.String("height-at", "", "a CometBFT block store: print the heights there at the times of -of's heights -from and -to, and exit")
 var flagOf = flag.String("of", "", "the block store -from and -to are heights of (for -height-at)")
@@ -93,6 +93,14 @@ var flagFill = flag.String("fill-sets", "", "mark sets to rebuild from the block
 var flagDebug = flag.Bool("debug", false, "print investigation output")
 var flagRootFrom = flag.Uint64("root-from", 0, "first root chain index to load (for -fill-sets of the ledger's bpt)")
 var flagRootTo = flag.Uint64("root-to", 0, "last root chain index to load (for -fill-sets of the ledger's bpt)")
+var flagDataOnly = flag.Bool("data-only", false, "check only data accounts (for -check)")
+var flagRouteArchive = flag.String("route-archive", "", "name=path of an archive to read the routing table from, for -route, when the live databases and the sidecar do not hold it")
+var flagKeepOverwritten = flag.Bool("keep-overwritten", false, "build overwritten.db in -out: for every key -current holds, each archive argument's value for it when it differs, under key||archive index; and exit")
+var flagKeepOverwrittenData = flag.Bool("keep-overwritten-data", false, "build overwritten.db in -out for the data indexes the reorg restarted: for every data account the single -current holds, each archive argument's value for the index's count and for every entry below the live count, when it differs; and exit")
+var flagOverwritten = flag.String("overwritten", "", "the overwritten store beside the sidecar (for -route, -where): the archives' values for keys the live databases hold with another value")
+var flagRoute = flag.Bool("route", false, "route each account with the last routing table the live databases and the sidecar hold, and test its main-index chain against that partition's root chain; exit")
+var flagWhere = flag.Bool("where", false, "report which store — -current, -sidecar, -conflicts or none — holds each account's data-entry index records, and exit")
+var flagConflicts = flag.String("conflicts", "", "the conflicts database beside the sidecar (for -where)")
 var flagTypeOf = flag.String("type-of", "", "a hash list (16+ hex chars each): print each one's message type, and exit")
 var flagDest listFlag
 var flagCurrent listFlag
@@ -221,8 +229,39 @@ func main() {
 		}
 		return
 	}
+	if *flagKeepOverwritten {
+		if err := keepOverwritten(*flagOut, flagCurrent, flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *flagKeepOverwrittenData {
+		if len(flagCurrent) != 1 {
+			fmt.Fprintln(os.Stderr, "-keep-overwritten-data takes exactly one -current")
+			os.Exit(1)
+		}
+		if err := keepOverwrittenData(*flagOut, flagCurrent[0], flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *flagRoute {
+		if err := route(flagCurrent, *flagSidecar, *flagConflicts, *flagOverwritten, *flagRouteArchive, *flagPartition, flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *flagWhere {
+		if err := where(flagCurrent, *flagSidecar, *flagConflicts, *flagPartition, flag.Args()); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *flagCheck != "" {
-		if err := check(flagCurrent, *flagCheck, flag.Args()); err != nil {
+		if err := check(flagCurrent, *flagCheck, *flagPartition, *flagAccounts, *flagDataOnly, flag.Args()); err != nil {
 			log.Fatal(err)
 		}
 		return
