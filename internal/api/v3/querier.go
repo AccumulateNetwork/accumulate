@@ -38,10 +38,13 @@ type Querier struct {
 
 	// era reads the databases as they were before the reorg (#4567), for a
 	// receipt of an entry written before it. Nil without a sidecar.
-	era      database.Viewer
-	eraRoute struct {
+	era       database.Viewer
+	eraHealth EraHealth
+	eraRoute  struct {
 		sync.Mutex
-		tree *routing.RouteTree
+		db     database.Viewer // where the routing table is read; era if nil
+		tree   *routing.RouteTree
+		failed time.Time // when loading the table last failed
 	}
 	dataViews dataViews
 }
@@ -57,6 +60,24 @@ type QuerierParams struct {
 	// Era is the databases as they were before the reorg (#4567), read
 	// through the sidecar's era; optional.
 	Era database.Viewer
+
+	// EraRouting is where the era's routing table is read: the sidecar's era
+	// alone, with nothing behind it. Era has the live store behind the
+	// sidecar, so while the sidecar is down a read through Era finds the live
+	// routing table, or none, instead of failing. If nil, Era is used.
+	EraRouting database.Viewer
+
+	// EraHealth, if set, says whether the sidecar behind Era is failing.
+	// While it is, the querier answers without the era, and it does not keep
+	// anything it derived from the era while a read failed.
+	EraHealth EraHealth
+}
+
+// EraHealth reports how the sidecar behind a querier's era is doing; see
+// [sidecar.Health].
+type EraHealth interface {
+	Failures() uint64
+	Down(window time.Duration) bool
 }
 
 func NewQuerier(params QuerierParams) *Querier {
@@ -66,23 +87,32 @@ func NewQuerier(params QuerierParams) *Querier {
 	s.consensus = params.Consensus
 	s.partition.URL = protocol.PartitionUrl(params.Partition)
 	s.era = params.Era
+	s.eraRoute.db = params.EraRouting
+	s.eraHealth = params.EraHealth
 	return s
 }
 
+// eraRetry is how long a querier answers without its era after the era's
+// routing table could not be loaded, before it tries again.
+var eraRetry = 30 * time.Second
+
 // withEra calls fn with the era, if this querier has one, and with nil
 // otherwise. The era's routing table is read once and kept.
+//
+// If the routing table cannot be loaded, because the sidecar is down or does
+// not have it, fn is called with nil: the querier answers as a node without a
+// sidecar instead of failing the query. Nothing is cached, and the table is
+// tried again after eraRetry.
 func (s *Querier) withEra(fn func(*indexing.Era) error) error {
-	if s.era == nil {
+	if s.era == nil || s.eraDown() {
+		return fn(nil)
+	}
+	tree, ok := s.eraRouteTree()
+	if !ok {
 		return fn(nil)
 	}
 	return s.era.View(func(batch *database.Batch) error {
-		era := &indexing.Era{Batch: batch}
-		tree, err := s.eraRouteTree(era)
-		if err != nil {
-			return err
-		}
-		era.Route = tree.Route
-		return fn(era)
+		return fn(&indexing.Era{Batch: batch, Route: tree.Route})
 	})
 }
 
@@ -101,22 +131,57 @@ func withDataView[T any](s *Querier, batch *database.Batch, u *url.URL, fn func(
 	return r, err
 }
 
-func (s *Querier) eraRouteTree(era *indexing.Era) (*routing.RouteTree, error) {
+func (s *Querier) eraDown() bool {
+	return s.eraHealth != nil && s.eraHealth.Down(eraRetry)
+}
+
+func (s *Querier) eraFailures() uint64 {
+	if s.eraHealth == nil {
+		return 0
+	}
+	return s.eraHealth.Failures()
+}
+
+// eraRouteTree returns the era's route tree, loading it on first use. It
+// reports false if the tree cannot be loaded now.
+func (s *Querier) eraRouteTree() (*routing.RouteTree, bool) {
 	s.eraRoute.Lock()
 	defer s.eraRoute.Unlock()
 	if s.eraRoute.tree != nil {
-		return s.eraRoute.tree, nil
+		return s.eraRoute.tree, true
 	}
-	table, err := era.RouteTable()
-	if err != nil {
-		return nil, err
+	if !s.eraRoute.failed.IsZero() && time.Since(s.eraRoute.failed) < eraRetry {
+		return nil, false
 	}
-	tree, err := routing.NewRouteTree(table)
+
+	db := s.eraRoute.db
+	if db == nil {
+		db = s.era
+	}
+	var tree *routing.RouteTree
+	failures := s.eraFailures()
+	err := db.View(func(batch *database.Batch) error {
+		table, err := (&indexing.Era{Batch: batch}).RouteTable()
+		if err != nil {
+			return err
+		}
+		tree, err = routing.NewRouteTree(table)
+		if err != nil {
+			return errors.UnknownError.WithFormat("build the era's route tree: %w", err)
+		}
+		if s.eraFailures() != failures {
+			return errors.UnknownError.With("a sidecar read failed while loading the routing table")
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, errors.UnknownError.WithFormat("build the era's route tree: %w", err)
+		s.eraRoute.failed = time.Now()
+		s.logger.Error("Answering without the era: cannot load its routing table", "error", err, "retry-in", eraRetry)
+		return nil, false
 	}
 	s.eraRoute.tree = tree
-	return tree, nil
+	s.eraRoute.failed = time.Time{}
+	return tree, true
 }
 
 func (s *Querier) Type() api.ServiceType { return api.ServiceTypeQuery }

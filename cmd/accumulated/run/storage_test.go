@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue/leveldb"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue/overlay"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
 )
 
@@ -49,7 +50,7 @@ func TestLevelDBStorageWithoutSidecar(t *testing.T) {
 }
 
 // With Sidecar set, a value only the sidecar holds is served, and the
-// primary — reopened directly, after Stop — has it too.
+// primary — reopened directly, after Stop — still does not have it.
 func TestLevelDBStorageWithSidecar(t *testing.T) {
 	inst := newTestInstance(t)
 	primaryPath := filepath.Join(inst.rootDir, "primary")
@@ -75,9 +76,10 @@ func TestLevelDBStorageWithSidecar(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, value, got)
 
-	// Give the background write time to land. Close (below, via t.Cleanup)
-	// drops a repair still in flight by design — this is not that race, it
-	// is proving a repair that had time to happen is not lost by shutdown.
+	// Nothing read from the sidecar is written into the primary, which is
+	// the store the executor reads and writes: a written-back record can make
+	// the executor skip work and fork the node. Give a background writer, if
+	// there were one, time to land before checking.
 	time.Sleep(200 * time.Millisecond)
 	inst.Stop()
 
@@ -85,15 +87,12 @@ func TestLevelDBStorageWithSidecar(t *testing.T) {
 	require.NoError(t, err)
 	defer primary.Close()
 	cs = primary.Begin(nil, false)
-	got, err = cs.Get(key)
+	_, err = cs.Get(key)
 	cs.Discard()
-	require.NoError(t, err)
-	require.Equal(t, value, got)
+	require.ErrorIs(t, err, errors.NotFound, "the sidecar's value was written into the primary")
 }
 
-// Shutdown while a read is landing its repair must not hang or panic: the
-// cleanup this registers stops the writer before closing either store, and
-// the writer itself never blocks on a store that outlives it.
+// Shutdown right after reads through the sidecar must not hang or panic.
 func TestLevelDBStorageStopIsClean(t *testing.T) {
 	inst := newTestInstance(t)
 	sidecarPath := filepath.Join(inst.rootDir, "sidecar")

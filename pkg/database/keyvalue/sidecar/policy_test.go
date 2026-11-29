@@ -63,7 +63,9 @@ func TestPolicy(t *testing.T) {
 }
 
 // A record the policy refuses is not found even though the sidecar holds
-// it; a record it keeps lands in the live store shortly after the read.
+// it, and nothing read from the sidecar is written into the live store, not
+// even a record the policy would keep: the live store is the executor's, and
+// a written-back record can fork the node.
 func TestPolicyApplied(t *testing.T) {
 	side, live := memory.New(nil), memory.New(nil)
 	refused := record.NewKey("Account", ledger, "RootChain", "Element", uint64(1))
@@ -86,14 +88,10 @@ func TestPolicyApplied(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "state", string(v))
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := get(live, kept); err == nil {
-			break
-		}
-		require.True(t, time.Now().Before(deadline), "the message was not written back")
-		time.Sleep(time.Millisecond)
-	}
+	// Give a background writer, if there were one, time to run
+	time.Sleep(100 * time.Millisecond)
+	_, err = get(live, kept)
+	require.ErrorIs(t, err, errors.NotFound, "a sidecar record was written back into the live store")
 	_, err = get(live, served)
 	require.ErrorIs(t, err, errors.NotFound, "current state was written back")
 }

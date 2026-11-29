@@ -51,7 +51,7 @@ func TestQuerierReadsTheSidecarFromAnotherNode(t *testing.T) {
 	live := memory.New(nil)
 	require.NoError(t, storageProvides.Register(node.services, &StorageService{Name: "BVN1"}, live))
 
-	api, era, err := (&Querier{Partition: "BVN1", Sidecar: fmt.Sprintf("http://127.0.0.1:%d", port)}).open(node)
+	api, era, eraRouting, _, err := (&Querier{Partition: "BVN1", Sidecar: fmt.Sprintf("http://127.0.0.1:%d", port)}).open(node)
 	require.NoError(t, err)
 	got, err := readValue(api, key)
 	require.NoError(t, err)
@@ -70,8 +70,13 @@ func TestQuerierReadsTheSidecarFromAnotherNode(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, value, got)
 
+	// The era's routing source is the sidecar's era alone: nothing falls
+	// through to the live store
+	_, err = readValue(eraRouting, liveOnly)
+	require.ErrorIs(t, err, errors.NotFound)
+
 	// Without the setting, the API reads the node's store alone
-	plain, _, err := (&Querier{Partition: "BVN1"}).open(node)
+	plain, _, _, _, err := (&Querier{Partition: "BVN1"}).open(node)
 	require.NoError(t, err)
 	_, err = readValue(plain, key)
 	require.ErrorIs(t, err, errors.NotFound)
