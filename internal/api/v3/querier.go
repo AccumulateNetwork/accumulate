@@ -10,9 +10,11 @@ import (
 	"bytes"
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cometbft/cometbft/libs/log"
+	"gitlab.com/accumulatenetwork/accumulate/internal/api/routing"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/indexing"
 	"gitlab.com/accumulatenetwork/accumulate/internal/logging"
@@ -33,6 +35,15 @@ type Querier struct {
 	db        database.Viewer
 	partition config.NetworkUrl
 	consensus api.ConsensusService
+
+	// era reads the databases as they were before the reorg (#4567), for a
+	// receipt of an entry written before it. Nil without a sidecar.
+	era      database.Viewer
+	eraRoute struct {
+		sync.Mutex
+		tree *routing.RouteTree
+	}
+	dataViews dataViews
 }
 
 var _ api.Querier = (*Querier)(nil)
@@ -42,6 +53,10 @@ type QuerierParams struct {
 	Database  database.Viewer
 	Partition string
 	Consensus api.ConsensusService
+
+	// Era is the databases as they were before the reorg (#4567), read
+	// through the sidecar's era; optional.
+	Era database.Viewer
 }
 
 func NewQuerier(params QuerierParams) *Querier {
@@ -50,7 +65,58 @@ func NewQuerier(params QuerierParams) *Querier {
 	s.db = params.Database
 	s.consensus = params.Consensus
 	s.partition.URL = protocol.PartitionUrl(params.Partition)
+	s.era = params.Era
 	return s
+}
+
+// withEra calls fn with the era, if this querier has one, and with nil
+// otherwise. The era's routing table is read once and kept.
+func (s *Querier) withEra(fn func(*indexing.Era) error) error {
+	if s.era == nil {
+		return fn(nil)
+	}
+	return s.era.View(func(batch *database.Batch) error {
+		era := &indexing.Era{Batch: batch}
+		tree, err := s.eraRouteTree(era)
+		if err != nil {
+			return err
+		}
+		era.Route = tree.Route
+		return fn(era)
+	})
+}
+
+// withDataView calls fn with the view of the account's data index (dataView),
+// through the era when this querier has one.
+func withDataView[T any](s *Querier, batch *database.Batch, u *url.URL, fn func(*dataView) (T, error)) (T, error) {
+	var r T
+	err := s.withEra(func(era *indexing.Era) error {
+		dv, err := s.dataView(batch, era, u)
+		if err != nil {
+			return err
+		}
+		r, err = fn(dv)
+		return err
+	})
+	return r, err
+}
+
+func (s *Querier) eraRouteTree(era *indexing.Era) (*routing.RouteTree, error) {
+	s.eraRoute.Lock()
+	defer s.eraRoute.Unlock()
+	if s.eraRoute.tree != nil {
+		return s.eraRoute.tree, nil
+	}
+	table, err := era.RouteTable()
+	if err != nil {
+		return nil, err
+	}
+	tree, err := routing.NewRouteTree(table)
+	if err != nil {
+		return nil, errors.UnknownError.WithFormat("build the era's route tree: %w", err)
+	}
+	s.eraRoute.tree = tree
+	return tree, nil
 }
 
 func (s *Querier) Type() api.ServiceType { return api.ServiceTypeQuery }
@@ -182,7 +248,9 @@ func (s *Querier) query(ctx context.Context, batch *database.Batch, scope *url.U
 
 	case *api.DataQuery:
 		if query.Index != nil {
-			r, err := s.queryDataEntryByIndex(ctx, batch, indexing.Data(batch, scope), *query.Index, true)
+			r, err := withDataView(s, batch, scope, func(dv *dataView) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+				return s.queryDataEntryByIndex(ctx, batch, dv, *query.Index, true)
+			})
 			if r != nil {
 				r.LastBlockTime = s.getLastBlockTime(ctx, batch)
 			}
@@ -190,7 +258,9 @@ func (s *Querier) query(ctx context.Context, batch *database.Batch, scope *url.U
 		}
 
 		if query.Entry != nil {
-			r, err := s.queryDataEntryByHash(ctx, batch, indexing.Data(batch, scope), query.Entry, true)
+			r, err := withDataView(s, batch, scope, func(dv *dataView) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+				return s.queryDataEntryByHash(ctx, batch, dv, query.Entry, true)
+			})
 			if r != nil {
 				r.LastBlockTime = s.getLastBlockTime(ctx, batch)
 			}
@@ -198,14 +268,18 @@ func (s *Querier) query(ctx context.Context, batch *database.Batch, scope *url.U
 		}
 
 		if query.Range != nil {
-			r, err := s.queryDataEntryRange(ctx, batch, indexing.Data(batch, scope), query.Range)
+			r, err := withDataView(s, batch, scope, func(dv *dataView) (*api.RecordRange[*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]]], error) {
+				return s.queryDataEntryRange(ctx, batch, dv, query.Range)
+			})
 			if r != nil {
 				r.LastBlockTime = s.getLastBlockTime(ctx, batch)
 			}
 			return r, err
 		}
 
-		r, err := s.queryLastDataEntry(ctx, batch, indexing.Data(batch, scope))
+		r, err := withDataView(s, batch, scope, func(dv *dataView) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+			return s.queryLastDataEntry(ctx, batch, dv)
+		})
 		if r != nil {
 			r.LastBlockTime = s.getLastBlockTime(ctx, batch)
 		}
@@ -615,40 +689,61 @@ func (s *Querier) queryChainEntry(ctx context.Context, batch *database.Batch, re
 	if wantReceipt.ForHeight != 0 {
 		targetHeight = &wantReceipt.ForHeight
 	}
-	block, rootIndexIndex, receipt, err := indexing.ReceiptForChainIndex(s.partition, batch, record, int64(index), targetHeight)
+	var cr *indexing.ChainReceipt
+	var majorBlocks *database.Chain
+	err = s.withEra(func(era *indexing.Era) error {
+		var err error
+		cr, err = indexing.ChainReceiptFor(s.partition, batch, record, int64(index), targetHeight, era)
+		if err != nil {
+			return errors.UnknownError.WithFormat("get chain receipt: %w", err)
+		}
+		// The major block the root index entry is in, in the numbering of
+		// the root chain the receipt terminates at: the live partition's, or
+		// the era's for an entry written before the reorg
+		anchors := batch.Account(s.partition.AnchorPool())
+		if cr.Era {
+			anchors = era.Batch.Account(protocol.PartitionUrl(cr.Partition).JoinPath(protocol.AnchorPool))
+		}
+		majorBlocks, err = anchors.MajorBlockChain().Get()
+		if err != nil {
+			return errors.InternalError.WithFormat("load major block chain: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, errors.UnknownError.WithFormat("get chain receipt: %w", err)
+		return nil, err
 	}
 
 	// These values aren't meaningful once multiple receipts have been combined
+	receipt := cr.Receipt
 	receipt.StartIndex = 0
 	receipt.EndIndex = 0
 
 	r.Receipt = new(api.Receipt)
 	r.Receipt.Receipt = *receipt
-	r.Receipt.LocalBlock = block.BlockIndex
-	if block.BlockTime != nil {
-		r.Receipt.LocalBlockTime = *block.BlockTime
+	r.Receipt.LocalBlock = cr.RootEntry.BlockIndex
+	if cr.RootEntry.BlockTime != nil {
+		r.Receipt.LocalBlockTime = *cr.RootEntry.BlockTime
+	}
+	if cr.Era {
+		// Whose root chain the receipt ends at, since it is not this node's
+		r.Receipt.Partition = cr.Partition
 	}
 
 	// Find the major block
-	rxc, err := batch.Account(s.partition.AnchorPool()).MajorBlockChain().Get()
-	if err != nil {
-		return nil, errors.InternalError.WithFormat("load root index chain: %w", err)
-	}
-	_, major, err := indexing.SearchIndexChain(rxc, 0, indexing.MatchAfter, indexing.SearchIndexChainByRootIndexIndex(rootIndexIndex))
+	_, major, err := indexing.SearchIndexChain(majorBlocks, 0, indexing.MatchAfter, indexing.SearchIndexChainByRootIndexIndex(cr.RootIndexIndex))
 	switch {
 	case err == nil:
 		r.Receipt.MajorBlock = major.BlockIndex
 	case errors.Is(err, errors.NotFound):
 		// Not in a major block yet
 	default:
-		return nil, errors.InternalError.WithFormat("locate major block for root index entry %d: %w", rootIndexIndex, err)
+		return nil, errors.InternalError.WithFormat("locate major block for root index entry %d: %w", cr.RootIndexIndex, err)
 	}
 	return r, nil
 }
 
-func (s *Querier) queryDataEntryByIndex(ctx context.Context, batch *database.Batch, record *indexing.DataIndexer, index uint64, expand bool) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+func (s *Querier) queryDataEntryByIndex(ctx context.Context, batch *database.Batch, record *dataView, index uint64, expand bool) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
 	entryHash, err := record.Entry(index)
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("get entry hash: %w", err)
@@ -657,7 +752,7 @@ func (s *Querier) queryDataEntryByIndex(ctx context.Context, batch *database.Bat
 	return s.queryDataEntry(ctx, batch, record, index, entryHash, expand)
 }
 
-func (s *Querier) queryLastDataEntry(ctx context.Context, batch *database.Batch, record *indexing.DataIndexer) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+func (s *Querier) queryLastDataEntry(ctx context.Context, batch *database.Batch, record *dataView) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
 	count, err := record.Count()
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("get count: %w", err)
@@ -668,12 +763,12 @@ func (s *Querier) queryLastDataEntry(ctx context.Context, batch *database.Batch,
 	return s.queryDataEntryByIndex(ctx, batch, record, count-1, true)
 }
 
-func (s *Querier) queryDataEntryByHash(ctx context.Context, batch *database.Batch, record *indexing.DataIndexer, entryHash []byte, expand bool) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+func (s *Querier) queryDataEntryByHash(ctx context.Context, batch *database.Batch, record *dataView, entryHash []byte, expand bool) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
 	// TODO: Find a way to get the index without scanning the entire set
 	return s.queryDataEntry(ctx, batch, record, 0, entryHash, expand)
 }
 
-func (s *Querier) queryDataEntry(ctx context.Context, batch *database.Batch, record *indexing.DataIndexer, index uint64, entryHash []byte, expand bool) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
+func (s *Querier) queryDataEntry(ctx context.Context, batch *database.Batch, record *dataView, index uint64, entryHash []byte, expand bool) (*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]], error) {
 	txnHash, err := record.Transaction(entryHash)
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("get transaction hash: %w", err)
@@ -718,7 +813,7 @@ func (s *Querier) queryChainEntryRange(ctx context.Context, batch *database.Batc
 	return r, nil
 }
 
-func (s *Querier) queryDataEntryRange(ctx context.Context, batch *database.Batch, record *indexing.DataIndexer, opts *api.RangeOptions) (*api.RecordRange[*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]]], error) {
+func (s *Querier) queryDataEntryRange(ctx context.Context, batch *database.Batch, record *dataView, opts *api.RangeOptions) (*api.RecordRange[*api.ChainEntryRecord[*api.MessageRecord[*messaging.TransactionMessage]]], error) {
 	total, err := record.Count()
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("get count: %w", err)
