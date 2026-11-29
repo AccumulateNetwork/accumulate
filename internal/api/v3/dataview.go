@@ -60,9 +60,15 @@ func (s *Querier) dataView(batch *database.Batch, era *indexing.Era, u *url.URL)
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("get count: %w", err)
 	}
+	failures := s.eraFailures()
 	pre, err := preReorgCount(v.era, live)
 	if err != nil {
 		return nil, err
+	}
+	if s.eraFailures() != failures {
+		// A sidecar read failed and was answered as not found, so pre may be
+		// wrong. Answer this query without the era, and keep nothing.
+		return &dataView{live: v.live}, nil
 	}
 	s.dataViews.Store(u.String(), pre)
 	v.pre, v.count = pre, live

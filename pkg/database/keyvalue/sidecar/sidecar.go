@@ -106,6 +106,9 @@ type Client struct {
 
 	// Era reads /era/ instead of /key/: the value a key had before the reorg.
 	Era bool
+
+	// Health, if set, records each read's outcome.
+	Health *Health
 }
 
 // AsEra returns a client for the same server that reads the era.
@@ -133,13 +136,16 @@ func (c *Client) get(key *record.Key) ([]byte, error) {
 	v, found, err := c.fetch(key.Hash())
 	switch {
 	case err != nil:
+		c.Health.fail()
 		if c.Logger != nil {
 			c.Logger.Warn("Sidecar read failed", "key", key, "error", err)
 		}
 		return nil, (*database.NotFoundError)(key)
 	case !found:
+		c.Health.ok()
 		return nil, (*database.NotFoundError)(key)
 	}
+	c.Health.ok()
 	return v, nil
 }
 
@@ -184,16 +190,17 @@ func (c *Client) fetch(h record.KeyHash) ([]byte, bool, error) {
 }
 
 // Over returns live with the sidecar behind it: a read that misses live is
-// read from the sidecar, if the policy lets that record fall through, and the
-// records the policy says to keep are written back into live in the background
-// (#4560), so the hop is paid once. Every write goes to live.
+// read from the sidecar, if the policy lets that record fall through. Every
+// write goes to live, and nothing read from the sidecar is written into live.
 //
 // Only the API's database is opened this way. The executor reads live alone,
-// so what a node agrees on never depends on whether it has a sidecar; the
-// policy is what keeps the write-back from touching a record the executor
-// reads or writes.
+// so what a node agrees on never depends on whether it has a sidecar. That
+// only holds while the API never writes what it reads from the sidecar into
+// the store the executor shares: a written-back record made the executor skip
+// a chain append and see a transaction as already delivered, which can fork a
+// follower. So there is no write-back here, whatever the policy's Keep says.
 func Over(live keyvalue.Beginner, side keyvalue.Beginner, policy Policy) *overlay.Database {
-	return overlay.OpenWithRepairWhere(live, &gated{side, policy.FallThrough}, policy.Keep)
+	return overlay.Open(live, &gated{side, policy.FallThrough})
 }
 
 // gated answers not found for every key the predicate refuses, and reads the

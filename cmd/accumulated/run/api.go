@@ -7,8 +7,6 @@
 package run
 
 import (
-	"context"
-
 	"gitlab.com/accumulatenetwork/accumulate/exp/ioc"
 	"gitlab.com/accumulatenetwork/accumulate/internal/api/v3"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/events"
@@ -53,7 +51,7 @@ func (q *Querier) Provides() []ioc.Provided {
 }
 
 func (q *Querier) start(inst *Instance) error {
-	store, era, err := q.open(inst)
+	store, era, eraRouting, health, err := q.open(inst)
 	if err != nil {
 		return err
 	}
@@ -72,6 +70,8 @@ func (q *Querier) start(inst *Instance) error {
 	}
 	if era != nil {
 		params.Era = database.New(era, logger)
+		params.EraRouting = database.New(eraRouting, logger)
+		params.EraHealth = health
 	}
 	impl := api.NewQuerier(params)
 	registerRpcService(inst, impl.Type().AddressFor(q.Partition), message.Querier{Querier: impl})
@@ -81,16 +81,19 @@ func (q *Querier) start(inst *Instance) error {
 // open returns the API's store: the partition's, with the sidecar behind it
 // when one is configured, and then also the era (#4567): the databases as
 // they were before the reorg, which is the sidecar's era in front of the live
-// store. Only the API reads through to the sidecar.
-func (q *Querier) open(inst *Instance) (store, era keyvalue.Beginner, err error) {
+// store. eraRouting is the sidecar's era alone, which the era's routing table
+// is read from, so a sidecar that is down cannot make it the live table, and
+// health tracks whether the sidecar is answering. Only the API reads through
+// to the sidecar.
+func (q *Querier) open(inst *Instance) (store, era, eraRouting keyvalue.Beginner, health *sidecar.Health, err error) {
 	store, err = q.Storage.open(inst, q.Partition)
 	if err != nil || q.Sidecar == "" {
-		return store, nil, err
+		return store, nil, nil, nil, err
 	}
-	client := &sidecar.Client{URL: q.Sidecar, Logger: inst.logger.With("module", "sidecar")}
-	over := sidecar.Over(store, client, sidecar.PolicyFor(q.Partition))
-	inst.cleanup("sidecar overlay", func(context.Context) error { return over.Close() })
-	return over, overlay.Open(client.AsEra(), store), nil
+	health = new(sidecar.Health)
+	client := &sidecar.Client{URL: q.Sidecar, Logger: inst.logger.With("module", "sidecar"), Health: health}
+	eraClient := client.AsEra()
+	return sidecar.Over(store, client, sidecar.PolicyFor(q.Partition)), overlay.Open(eraClient, store), eraClient, health, nil
 }
 
 func (n *NetworkService) Requires() []ioc.Requirement {
