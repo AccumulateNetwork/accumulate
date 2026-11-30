@@ -56,11 +56,13 @@ func (s *Querier) dataView(batch *database.Batch, era *indexing.Era, u *url.URL)
 		}
 		return v, nil
 	}
+	// Snapshot the failures before the live count: the live index is read
+	// through the sidecar too, and a failed read there is a count of zero.
+	failures := s.eraFailures()
 	live, err := v.live.Count()
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("get count: %w", err)
 	}
-	failures := s.eraFailures()
 	pre, err := preReorgCount(v.era, live)
 	if err != nil {
 		return nil, err
