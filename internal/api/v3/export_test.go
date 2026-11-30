@@ -18,7 +18,9 @@ import (
 func SetFaucetClock(f *Faucet, now func() uint64) { f.now = now }
 
 // WithEra calls the querier's withEra, for tests.
-func WithEra(q *Querier, fn func(*indexing.Era) error) error { return q.withEra(fn) }
+func WithEra(q *Querier, fn func(*indexing.Era) error) error {
+	return q.withEra(nil, func(_ *database.Batch, era *indexing.Era) error { return fn(era) })
+}
 
 // SetEraRetry replaces how long a querier waits to retry its era, for tests.
 func SetEraRetry(d time.Duration) (restore func()) {
@@ -36,4 +38,22 @@ func DataView(q *Querier, batch *database.Batch, era *indexing.Era, u *url.URL) 
 	}
 	_, cached = q.dataViews.Load(u.String())
 	return v.era != nil, cached, nil
+}
+
+// DataCountAndEntry reads, in one query as the querier answers one, the
+// account's data count and its entry i.
+func DataCountAndEntry(q *Querier, u *url.URL, i uint64) (count uint64, entry []byte, err error) {
+	err = q.db.View(func(batch *database.Batch) error {
+		_, err := withDataView(q, batch, u, func(_ *database.Batch, dv *dataView) (struct{}, error) {
+			var err error
+			count, err = dv.Count()
+			if err != nil {
+				return struct{}{}, err
+			}
+			entry, err = dv.Entry(i)
+			return struct{}{}, err
+		})
+		return err
+	})
+	return count, entry, err
 }
