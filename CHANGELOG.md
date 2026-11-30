@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.4.6.11
+
+The pre-reorg history sidecar (#4273, #4567), served through the API. It
+touches only the API, storage and tools: no executor version change, no
+encoding change; 1.4.6.10 and this release interoperate. A node without a
+sidecar configured behaves as 1.4.6.10.
+
+- A node's API can read the pre-reorg history from a sidecar database
+  served by another process (#4468, #4561)
+  - `tools/cmd/sidecar-extract` builds the sidecar from the archives
+    (#4273).
+  - A Querier with `Sidecar` set reads, over HTTP, records the live database
+    lacks. Only the API reads it; nothing read from the sidecar is written
+    into the node's database, so the executor never sees it.
+- Chain receipts for entries written before the reorg, proved through the
+  sidecar's era (#4567)
+  - Data indexes the reorg restarted are served with their pre-reorg entries
+    first, numbered on.
+- A sidecar outage degrades the API instead of breaking it
+  - While the sidecar fails, queries are answered as by a node without one,
+    and nothing derived across a failed read is kept or served.
+- LevelDB stores can be opened read-only, and the block backend passes the
+  key-value conformance suite (#4639)
+
 ## 1.4.6.10
 
 The Kermit faucet fix. It touches only the faucet, in the API: no executor
