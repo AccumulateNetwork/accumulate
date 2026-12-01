@@ -160,13 +160,22 @@ func (m *peerManager) advertizeNewService(sa *api.ServiceAddress) error {
 
 	util.Advertise(m.context, m.routing, addr.String())
 
-	m.sendEvent <- &serviceRegisteredEvent{
+	// Neither send may block startup forever: give up when the node stops.
+	select {
+	case m.sendEvent <- &serviceRegisteredEvent{
 		PeerID:  m.host.ID(),
 		Network: m.network,
 		Address: sa,
+	}:
+	case <-m.context.Done():
+		return m.context.Err()
 	}
 
-	m.broadcast <- struct{}{}
+	select {
+	case m.broadcast <- struct{}{}:
+	case <-m.context.Done():
+		return m.context.Err()
+	}
 	return nil
 }
 

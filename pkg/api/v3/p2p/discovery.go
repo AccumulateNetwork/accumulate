@@ -124,10 +124,13 @@ func startServiceDiscovery(ctx context.Context, host host.Host) (chan<- event, <
 				continue
 			}
 
+			// Keep draining on a failed publish: returning here would leave
+			// every later sender (advertizeNewService during startup) blocked
+			// forever on an unbuffered channel no one reads.
 			err = topic.Publish(ctx, b)
 			if err != nil {
 				slog.Error("Failed to send topic message", "error", err, "module", "api")
-				return
+				continue
 			}
 		}
 	}()
