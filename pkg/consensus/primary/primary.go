@@ -536,6 +536,9 @@ func (p *Primary) Start(ctx context.Context) error {
 				lastRebroadcast = time.Now()
 				p.rebroadcastPendingHeaders()
 				p.pruneDeferredVotes()
+				// A restored header Start skipped for a parent not yet in
+				// the DAG is retried here once the parent arrives (#4647).
+				p.certifyRestoredHeaders()
 			}
 			// Recover from a silent stall (#4057): after an outage all
 			// validators can end up with their OWN header certified but

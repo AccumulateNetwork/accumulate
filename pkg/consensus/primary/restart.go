@@ -115,12 +115,14 @@ func (p *Primary) RestoreAuthored(h *types.Header) {
 }
 
 // certifyRestoredHeaders makes a certificate of each restored header whose
-// collected votes are already a quorum (Start). It is conservative: a header
-// not of the epoch of the committee held for its round, or naming a parent
-// the DAG does not hold, is left in vote collection as RestoreAuthored left
-// it. The first would count the own vote against a committee the header was
-// not made for; the second would drop the header and its votes before an
-// insert that must fail.
+// collected votes are already a quorum (Start, and the rebroadcast tick). It
+// is conservative: a header not of the epoch of the committee held for its
+// round, or naming a parent the DAG does not hold, is left in vote collection
+// as RestoreAuthored left it. The first would count the own vote against a
+// committee the header was not made for; the second would drop the header and
+// its votes before an insert that must fail. The tick retries the second once
+// the parent is in the DAG: in a committee of one no vote arrives to retry it
+// (#4647).
 func (p *Primary) certifyRestoredHeaders() {
 	p.pendingMu.Lock()
 	defer p.pendingMu.Unlock()
