@@ -26,16 +26,26 @@ func (c *Account) getBlockLedgerKeys() ([]accountBlockLedgerKey, error) {
 	if !ok {
 		return nil, nil
 	}
+	// Probe each height with a record that is not cached in the account:
+	// BlockLedger(i) would keep one per height probed, found or not, and a
+	// ledger tens of millions of blocks high (mainnet's, #4655) then holds
+	// tens of GB. A record the account already holds is read from it, so a
+	// batch sees its own writes.
 	var keys []accountBlockLedgerKey
 	for i := uint64(protocol.GenesisBlock); i <= ledger.Index; i++ {
-		_, err := c.BlockLedger(i).Get()
+		k := accountBlockLedgerKey{Index: i}
+		v, ok := c.blockLedger[k.ForMap()]
+		if !ok {
+			v = c.newBlockLedger(k)
+		}
+		_, err := v.Get()
 		switch {
 		case errors.Is(err, errors.NotFound):
 			continue // an empty block has no ledger
 		case err != nil:
 			return nil, errors.UnknownError.Wrap(err)
 		}
-		keys = append(keys, accountBlockLedgerKey{Index: i})
+		keys = append(keys, k)
 	}
 	return keys, nil
 }

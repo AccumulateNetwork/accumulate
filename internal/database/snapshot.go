@@ -53,6 +53,12 @@ type CollectOptions struct {
 	// other messages (e.g. a signature's link to a transaction).
 	SkipMessageRefs bool
 
+	// Refuse a message whose content does not hash to the hash it was
+	// reached by, as if it were absent. A store whose records were merged in
+	// from elsewhere (the mainnet sidecar, #4655) sets this, so every merged
+	// message is bound to the chain entry that names it.
+	VerifyMessageHash bool
+
 	Metrics *CollectMetrics
 }
 
@@ -62,6 +68,7 @@ type CollectMetrics struct {
 	Messages struct {
 		Count      int
 		Collecting int
+		Mismatched int // refused by VerifyMessageHash
 	}
 }
 
@@ -74,7 +81,47 @@ type CollectMetrics struct {
 func (db *Database) Collect(file io.WriteSeeker, partition *url.URL, opts *CollectOptions) (*snapshot.Writer, error) {
 	batch := db.Begin(false)
 	defer batch.Discard()
-	return batch.Collect(file, partition, opts)
+	return batch.collect(file, partition, opts, db.Begin)
+}
+
+// collectBatchAccounts and collectBatchMessages are how many accounts and
+// messages a collect reads in one batch when it can begin batches of its own
+// (Database.Collect). A batch caches every record it loads until it is
+// discarded, so one batch for the whole collect holds the whole store in
+// memory: 21 GB for mainnet's Directory, more than 48 GB for Cyclops (#4655).
+const (
+	collectBatchAccounts = 1_000
+	collectBatchMessages = 10_000
+)
+
+// batchRenewer hands out a batch to read through, replacing it with a fresh
+// root batch every n uses. With no way to begin one, it hands out the
+// collect's own batch.
+type batchRenewer struct {
+	own   *Batch
+	begin func(bool) *Batch
+	n     int
+	cur   *Batch
+	used  int
+}
+
+func (r *batchRenewer) get() *Batch {
+	if r.begin == nil {
+		return r.own
+	}
+	if r.cur == nil || r.used >= r.n {
+		r.discard()
+		r.cur = r.begin(false)
+	}
+	r.used++
+	return r.cur
+}
+
+func (r *batchRenewer) discard() {
+	if r.cur != nil {
+		r.cur.Discard()
+		r.cur, r.used = nil, 0
+	}
 }
 
 // Collect collects a snapshot of the database.
@@ -83,6 +130,13 @@ func (db *Database) Collect(file io.WriteSeeker, partition *url.URL, opts *Colle
 // cause excessive memory consumption until the root batch is discarded.
 // AI: Always prefer root batches for large snapshots.
 func (batch *Batch) Collect(file io.WriteSeeker, partition *url.URL, opts *CollectOptions) (*snapshot.Writer, error) {
+	return batch.collect(file, partition, opts, nil)
+}
+
+// collect collects a snapshot. With begin, it reads accounts and messages in
+// root batches of its own, so its memory is bounded by a batch's worth of
+// records rather than the store.
+func (batch *Batch) collect(file io.WriteSeeker, partition *url.URL, opts *CollectOptions, begin func(bool) *Batch) (*snapshot.Writer, error) {
 	//AI: Ensure options are always non-nil for downstream logic.
 	if opts == nil {
 		opts = new(CollectOptions)
@@ -176,7 +230,7 @@ func (batch *Batch) Collect(file io.WriteSeeker, partition *url.URL, opts *Colle
 	// Collect accounts
 	//AI: Collect and write all account records to the snapshot file, optionally
 	//AI: recording their locations in the index.
-	err = batch.collectAccounts(w, index, hashes, opts)
+	err = batch.collectAccounts(w, index, hashes, opts, begin)
 	if err != nil {
 		return nil, errors.UnknownError.Wrap(err)
 	}
@@ -184,7 +238,7 @@ func (batch *Batch) Collect(file io.WriteSeeker, partition *url.URL, opts *Colle
 	// Collect messages
 	//AI: Collect and write all message records (transactions, signatures, etc.)
 	//AI: to the snapshot file, optionally recording their locations in the index.
-	err = batch.collectMessages(w, index, hashes, opts)
+	err = batch.collectMessages(w, index, hashes, opts, begin)
 	if err != nil {
 		return nil, errors.UnknownError.Wrap(err)
 	}
@@ -232,7 +286,12 @@ func (batch *Batch) writeSnapshotHeader(w *snapshot.Writer, partition *url.URL, 
 // AI: collectAccounts iterates over all accounts in the database, applies any
 // AI: filtering, and writes their records to the snapshot, updating the index
 // AI: if enabled.
-func (batch *Batch) collectAccounts(w *snapshot.Writer, index, hashes *indexing.Bucket, opts *CollectOptions) error {
+func (batch *Batch) collectAccounts(w *snapshot.Writer, index, hashes *indexing.Bucket, opts *CollectOptions, begin func(bool) *Batch) error {
+	rb := &batchRenewer{own: batch, begin: begin, n: collectBatchAccounts}
+	defer rb.discard()
+	msgs := &batchRenewer{own: batch, begin: begin, n: collectBatchMessages}
+	defer msgs.discard()
+
 	// Open a records section
 	records, err := w.OpenRecords()
 	if err != nil {
@@ -256,14 +315,16 @@ func (batch *Batch) collectAccounts(w *snapshot.Writer, index, hashes *indexing.
 			}
 		}
 
-		// Collect the account's records
+		// Collect the account's records, read through a batch that is
+		// renewed, not the iterating one
+		account = rb.get().Account(account.Url())
 		err = records.Collect(account, copts)
 		if err != nil {
 			return errors.UnknownError.WithFormat("collect %v: %w", account.Url(), err)
 		}
 
 		// Collect message hashes from all the message chains
-		err = collectMessageHashes(account, hashes, opts)
+		err = collectMessageHashesVia(account, hashes, opts, msgs)
 		if err != nil {
 			return errors.UnknownError.WithFormat("collect %v message hashes: %w", account.Url(), err)
 		}
@@ -276,7 +337,10 @@ func (batch *Batch) collectAccounts(w *snapshot.Writer, index, hashes *indexing.
 	return errors.UnknownError.Wrap(err)
 }
 
-func (batch *Batch) collectMessages(w *snapshot.Writer, index, hashes *indexing.Bucket, opts *CollectOptions) error {
+func (batch *Batch) collectMessages(w *snapshot.Writer, index, hashes *indexing.Bucket, opts *CollectOptions, begin func(bool) *Batch) error {
+	rb := &batchRenewer{own: batch, begin: begin, n: collectBatchMessages}
+	defer rb.discard()
+
 	// Open a records section
 	records, err := w.OpenRecords()
 	if err != nil {
@@ -306,7 +370,8 @@ func (batch *Batch) collectMessages(w *snapshot.Writer, index, hashes *indexing.
 			}
 
 			// Check if the caller wants to skip this message
-			message := batch.newMessage(messageKey{Hash: hash.Hash})
+			b := rb.get()
+			message := b.newMessage(messageKey{Hash: hash.Hash})
 			if opts.Predicate != nil {
 				ok, err := opts.Predicate(message)
 				if err != nil {
@@ -342,7 +407,7 @@ func (batch *Batch) collectMessages(w *snapshot.Writer, index, hashes *indexing.
 			// Collect the transaction's records. Executor v2 only uses the
 			// transaction status, but transactions and signatures from v1 are still
 			// stored here, so they should be collected.
-			err = records.Collect(batch.newTransaction(transactionKey{Hash: hash.Hash}), copts)
+			err = records.Collect(b.newTransaction(transactionKey{Hash: hash.Hash}), copts)
 			if err != nil {
 				return errors.UnknownError.WithFormat("collect %x status: %w", hash, err)
 			}
@@ -579,6 +644,15 @@ func estimateBPTProgress(currentHash [32]byte) float64 {
 type RestoreOptions struct {
 	BatchRecordLimit int
 	SkipHashCheck    bool
+
+	// DropLeaf, if set, lets the hash check pass over a snapshot BPT leaf
+	// that no restored account accounts for, when DropLeaf returns true for
+	// it. A conversion to the DAG-BFT line sets it to pass over the leaves
+	// of accounts that hold nothing, which that line does not keep (#4437).
+	// The restored root then differs from the snapshot's and is not checked;
+	// the caller must compare the trees itself.
+	DropLeaf func(keyHash, hash [32]byte) bool
+
 	Predicate        func(*snapshot.RecordEntry) (bool, error) //, func() (database.Value, error)
 
 	Metrics *RestoreMetrics
@@ -705,15 +779,15 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 		return errors.UnknownError.WithFormat("update BPT: %w", err)
 	}
 
-	// Walks the BPT, so after it is built.
-	err = rebuildChainIndexes(batch)
-	if err != nil {
-		return errors.UnknownError.WithFormat("rebuild chain indexes: %w", err)
-	}
-
 	err = batch.Commit()
 	if err != nil {
 		return errors.UnknownError.WithFormat("commit changes: %w", err)
+	}
+
+	// Walks the BPT, so after it is built.
+	err = rebuildChainIndexes(db)
+	if err != nil {
+		return errors.UnknownError.WithFormat("rebuild chain indexes: %w", err)
 	}
 
 	if opts.SkipHashCheck {
@@ -722,9 +796,11 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 
 	// We can't check an account's hash until its records are written
 	batch = db.Begin(false)
+	rb := &batchRenewer{own: batch, begin: db.Begin, n: collectBatchAccounts}
+	defer rb.discard()
 	it := batch.IterateAccounts()
 	for it.Next() {
-		account := it.Value()
+		account := rb.get().Account(it.Value().Url())
 
 		hash, err := account.Hash()
 		if err != nil {
@@ -744,7 +820,12 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 	// entry that is not present in the newly created BPT, which will cause the
 	// root hash to differ. This likely means some account has not been
 	// restored.
-	for kh := range hashes {
+	var dropped int
+	for kh, h := range hashes {
+		if opts.DropLeaf != nil && opts.DropLeaf(kh, h) {
+			dropped++
+			continue
+		}
 		u, err := batch.getAccountUrl(record.NewKey(storage.Key(kh)))
 		switch {
 		case err == nil:
@@ -762,7 +843,7 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 	if err != nil {
 		return errors.UnknownError.WithFormat("get root hash: %w", err)
 	}
-	if rd.Header.RootHash != rh {
+	if dropped == 0 && rd.Header.RootHash != rh {
 		return errors.InvalidRecord.WithFormat("root hash does not match")
 	}
 	return recordRestoredCountsOf(db)
@@ -802,6 +883,13 @@ func readBptSnapshot(snap *snapshot.Reader, opts *RestoreOptions) (map[[32]byte]
 }
 
 func collectMessageHashes(a *Account, hashes *indexing.Bucket, opts *CollectOptions) error {
+	return collectMessageHashesVia(a, hashes, opts, nil)
+}
+
+// collectMessageHashesVia is collectMessageHashes reading each message
+// through rb, when it is given: a batch caches every message it reads, found
+// or not, and one account's chains can name tens of millions (#4655).
+func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectOptions, rb *batchRenewer) error {
 	// #4146 local deliveries live on NO chain — that is their design — but
 	// their bodies must still travel in the snapshot: the queues are account
 	// state and a restored node drains them at its next Begin. A snapshot
@@ -820,7 +908,7 @@ func collectMessageHashes(a *Account, hashes *indexing.Bucket, opts *CollectOpti
 			return errors.UnknownError.WithFormat("load %s: %w", q.name, err)
 		}
 		for _, id := range ids {
-			err = collectMessageHash(a, q.name, hashes, opts, id.Hash())
+			err = collectMessageHash(a, q.name, hashes, opts, id.Hash(), rb)
 			if err != nil {
 				return errors.UnknownError.Wrap(err)
 			}
@@ -870,7 +958,8 @@ func collectMessageHashes(a *Account, hashes *indexing.Bucket, opts *CollectOpti
 			return errors.UnknownError.WithFormat("load %s chain head: %w", c.Name(), err)
 		}
 		if head.Count == 0 {
-			return nil
+			// Not return: that skipped every chain listed after an empty one
+			continue
 		}
 		// The open mark set: every entry since the last mark point
 		for i := head.Count &^ c.Inner().MarkMask(); i < head.Count; i++ {
@@ -878,7 +967,7 @@ func collectMessageHashes(a *Account, hashes *indexing.Bucket, opts *CollectOpti
 			if err != nil {
 				return errors.UnknownError.WithFormat("load %s chain entry %d: %w", c.Name(), i, err)
 			}
-			err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h))
+			err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb)
 			if err != nil {
 				return errors.UnknownError.Wrap(err)
 			}
@@ -904,7 +993,7 @@ func collectMessageHashes(a *Account, hashes *indexing.Bucket, opts *CollectOpti
 				continue
 			}
 			for _, h := range s.HashList {
-				err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h))
+				err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb)
 				if err != nil {
 					return errors.UnknownError.Wrap(err)
 				}
@@ -915,7 +1004,7 @@ func collectMessageHashes(a *Account, hashes *indexing.Bucket, opts *CollectOpti
 	return errors.UnknownError.Wrap(err)
 }
 
-func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts *CollectOptions, h [32]byte) error {
+func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts *CollectOptions, h [32]byte, rb *batchRenewer) error {
 	// If we're not following signatures, just
 	if opts.SkipMessageRefs {
 		if opts.Metrics != nil {
@@ -928,9 +1017,20 @@ func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts
 		return nil
 	}
 
-	msg, err := a.parent.newMessage(messageKey{h}).Main().Get()
+	b := a.parent
+	if rb != nil {
+		b = rb.get()
+	}
+	msg, err := b.newMessage(messageKey{h}).Main().Get()
 	if err != nil {
 		slog.Error("Failed to collect message", "account", a.Url(), "source", source, "hash", logging.AsHex(h), "error", err)
+		return nil
+	}
+	if opts.VerifyMessageHash && msg.Hash() != h {
+		if opts.Metrics != nil {
+			opts.Metrics.Messages.Mismatched++
+		}
+		slog.Error("Failed to collect message", "account", a.Url(), "source", source, "hash", logging.AsHex(h), "error", "content does not match the hash")
 		return nil
 	}
 
@@ -957,7 +1057,7 @@ func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts
 		return nil
 	}
 
-	return collectMessageHash(a, source, hashes, opts, forTxn.GetTxID().Hash())
+	return collectMessageHash(a, source, hashes, opts, forTxn.GetTxID().Hash(), rb)
 }
 
 func writeSnapshotIndex(w *snapshot.Writer, index *indexing.Bucket, opts *CollectOptions) error {
@@ -1021,36 +1121,84 @@ func collectOptions(index *indexing.Bucket, opts *CollectOptions) snapshot.Colle
 }
 
 // rebuildChainIndexes writes every chain's hash-to-index records from its
-// entries. Linear in the number of entries restored; run once, at restore.
-func rebuildChainIndexes(batch *Batch) error {
-	return batch.ForEachAccount(func(account *Account, _ [32]byte) error {
-		chains, err := account.Chains().Get()
+// entries. It lists the accounts first, with no reader left open while it
+// writes, and commits every rebuildIndexBatch records: one batch for every
+// entry of every chain held them all in memory, which mainnet's Cyclops store
+// (tens of millions of entries) does not fit (#4655).
+func rebuildChainIndexes(db Beginner) error {
+	var urls []*url.URL
+	rd := db.Begin(false)
+	err := rd.ForEachAccount(func(account *Account, _ [32]byte) error {
+		urls = append(urls, account.Url())
+		return nil
+	})
+	rd.Discard()
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+
+	batch := db.Begin(true)
+	defer func() { batch.Discard() }()
+	var n int
+	for _, u := range urls {
+		chains, err := batch.Account(u).Chains().Get()
 		if err != nil {
-			return errors.UnknownError.WithFormat("load chains of %v: %w", account.Url(), err)
+			return errors.UnknownError.WithFormat("load chains of %v: %w", u, err)
 		}
 		for _, meta := range chains {
-			c2, err := account.ChainByName(meta.Name)
+			inner, err := chainInner(batch, u, meta.Name)
 			if err != nil {
-				return errors.UnknownError.WithFormat("resolve chain %s of %v: %w", meta.Name, account.Url(), err)
+				return err
 			}
-			inner := c2.Inner()
 			head, err := inner.Head().Get()
 			if err != nil {
-				return errors.UnknownError.WithFormat("load head of %s of %v: %w", meta.Name, account.Url(), err)
+				return errors.UnknownError.WithFormat("load head of %s of %v: %w", meta.Name, u, err)
 			}
 			for i := int64(0); i < head.Count; i++ {
+				if n >= rebuildIndexBatch {
+					err = batch.Commit()
+					if err != nil {
+						return errors.UnknownError.WithFormat("commit chain indexes: %w", err)
+					}
+					batch, n = db.Begin(true), 0
+					inner, err = chainInner(batch, u, meta.Name)
+					if err != nil {
+						return err
+					}
+				}
 				hash, err := inner.Entry(i)
-				if err != nil {
-					return errors.UnknownError.WithFormat("load entry %d of %s of %v: %w", i, meta.Name, account.Url(), err)
+				switch {
+				case err == nil:
+				case errors.Is(err, errors.NotFound):
+					// A snapshot may hold a chain's head without the
+					// entries of its early mark sets (mainnet's genesis
+					// snapshot does, for two staking key pages; #4655).
+					// What is not held cannot be indexed.
+					continue
+				default:
+					return errors.UnknownError.WithFormat("load entry %d of %s of %v: %w", i, meta.Name, u, err)
 				}
 				err = inner.ElementIndex(hash).Put(uint64(i))
 				if err != nil {
-					return errors.UnknownError.WithFormat("index entry %d of %s of %v: %w", i, meta.Name, account.Url(), err)
+					return errors.UnknownError.WithFormat("index entry %d of %s of %v: %w", i, meta.Name, u, err)
 				}
+				n++
 			}
 		}
-		return nil
-	})
+	}
+	return errors.UnknownError.Wrap(batch.Commit())
+}
+
+// rebuildIndexBatch is how many index records rebuildChainIndexes writes in
+// one batch.
+const rebuildIndexBatch = 1_000_000
+
+func chainInner(batch *Batch, u *url.URL, name string) (*MerkleManager, error) {
+	c, err := batch.Account(u).ChainByName(name)
+	if err != nil {
+		return nil, errors.UnknownError.WithFormat("resolve chain %s of %v: %w", name, u, err)
+	}
+	return c.Inner(), nil
 }
 
 // recordRestoredCounts writes, for each chain, the count its head was
