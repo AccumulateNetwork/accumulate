@@ -1067,13 +1067,61 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 	i, err := c.IndexOf(opts.genesis[:])
 	switch {
 	case err == nil:
+		// The index names the last time genesis was written; the imports end
+		// below the first of a run of it
+		for ; i > 0; i-- {
+			e, err := c.Entry(i - 1)
+			if err != nil {
+				return 0, errors.UnknownError.WithFormat("load %v main chain entry %d: %w", a.Url(), i-1, err)
+			}
+			if *(*[32]byte)(e) != *opts.genesis {
+				break
+			}
+		}
 		return i, nil
-	case errors.Is(err, errors.NotFound):
-		// Created after genesis: nothing was imported
-		return 0, nil
-	default:
+	case !errors.Is(err, errors.NotFound):
 		return 0, errors.UnknownError.WithFormat("find genesis in %v main chain: %w", a.Url(), err)
 	}
+
+	// Mainnet's v1.4 stores hold no element index for the genesis entry of
+	// these chains, so look for it. An account whose first entry is held was
+	// not imported: nothing to skip, and no reason to walk its chain.
+	head, err := c.Head().Get()
+	if err != nil {
+		return 0, errors.UnknownError.WithFormat("load %v main chain head: %w", a.Url(), err)
+	}
+	if head.Count == 0 {
+		return 0, nil
+	}
+	first, err := c.Entry(0)
+	if err != nil {
+		return 0, errors.UnknownError.WithFormat("load %v main chain entry 0: %w", a.Url(), err)
+	}
+	_, err = a.parent.Message(*(*[32]byte)(first)).Main().Get()
+	switch {
+	case err == nil:
+		return 0, nil
+	case !errors.Is(err, errors.NotFound):
+		return 0, errors.UnknownError.WithFormat("load %v main chain entry 0 message: %w", a.Url(), err)
+	}
+
+	// Walk back from the head: only what was written after genesis lies
+	// above it. Genesis may be on the chain more than once in a row; the
+	// imports end below the first of the run.
+	found := int64(-1)
+	for k := head.Count - 1; k >= 0; k-- {
+		e, err := c.Entry(k)
+		if err != nil {
+			return 0, errors.UnknownError.WithFormat("load %v main chain entry %d: %w", a.Url(), k, err)
+		}
+		switch {
+		case *(*[32]byte)(e) == *opts.genesis:
+			found = k
+		case found >= 0:
+			return found, nil
+		}
+	}
+	return max(found, 0), nil
 }
 
 func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts *CollectOptions, h [32]byte, rb *batchRenewer) error {

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gitlab.com/accumulatenetwork/accumulate/exp/ioutil"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue/memory"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -39,6 +40,14 @@ func (h failedCollects) Handle(ctx context.Context, r slog.Record) error {
 // SkipGenesisImports, collect does not look those up, counts them apart, and
 // still reports a missing message after genesis.
 func TestCollect_SkipGenesisImports(t *testing.T) {
+	t.Run("Indexed", func(t *testing.T) { testSkipGenesisImports(t, true) })
+
+	// Mainnet's v1.4 stores hold no element index for the genesis entry of
+	// the imported chains
+	t.Run("Unindexed", func(t *testing.T) { testSkipGenesisImports(t, false) })
+}
+
+func testSkipGenesisImports(t *testing.T, indexed bool) {
 	partition := protocol.PartitionUrl("BVN0")
 	ledgerUrl := partition.JoinPath(protocol.Ledger)
 
@@ -60,7 +69,8 @@ func TestCollect_SkipGenesisImports(t *testing.T) {
 	}
 	lost := sha256.Sum256([]byte("lost after genesis"))
 
-	db := database.OpenInMemory(nil)
+	kv := memory.New(nil)
+	db := database.New(kv, nil)
 	b := db.Begin(true)
 	defer b.Discard()
 	ledger := new(protocol.SystemLedger)
@@ -77,7 +87,8 @@ func TestCollect_SkipGenesisImports(t *testing.T) {
 	require.NoError(t, b.Account(lda.Url).Main().Put(lda))
 	c, err = b.Account(lda.Url).MainChain().Get()
 	require.NoError(t, err)
-	for _, h := range append(factom, gh, ah, lost) {
+	// Mainnet's chains hold genesis twice in a row
+	for _, h := range append(factom, gh, gh, ah, lost) {
 		require.NoError(t, c.AddEntry(h[:], false))
 	}
 	// An account with a main chain but no state, as mainnet has: not a lite
@@ -90,6 +101,14 @@ func TestCollect_SkipGenesisImports(t *testing.T) {
 	require.NoError(t, b.Message(ah).Main().Put(after))
 	require.NoError(t, b.UpdateBPT())
 	require.NoError(t, b.Commit())
+	if !indexed {
+		b = db.Begin(false)
+		key := b.Account(lda.Url).MainChain().Inner().ElementIndex(gh[:]).Key()
+		b.Discard()
+		cs := kv.Begin(nil, true)
+		require.NoError(t, cs.Delete(key))
+		require.NoError(t, cs.Commit())
+	}
 
 	collect := func(skip bool) (imports int, failed int64) {
 		n := new(atomic.Int64)
