@@ -17,6 +17,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/exp/ioutil"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue/memory"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -128,4 +129,68 @@ func testSkipGenesisImports(t *testing.T, indexed bool) {
 	imports, failed = collect(true)
 	require.Equal(t, imported, imports, "the entries before genesis are imports")
 	require.EqualValues(t, 1, failed, "the entry lost after genesis is still reported")
+}
+
+// A v1.4.6 head that stopped on a mark-set boundary with its mark point
+// missing cannot give its last entries back. Looking for the genesis entry
+// there must not fail the collection: the chain skips nothing.
+func TestCollect_SkipGenesisImportsBoundaryHead(t *testing.T) {
+	partition := protocol.PartitionUrl("BVN0")
+	ledgerUrl := partition.JoinPath(protocol.Ledger)
+	genesis := sha256.Sum256([]byte("genesis"))
+
+	kv := memory.New(nil)
+	db := database.New(kv, nil)
+	b := db.Begin(true)
+	defer b.Discard()
+	ledger := new(protocol.SystemLedger)
+	ledger.Url = ledgerUrl
+	require.NoError(t, b.Account(ledgerUrl).Main().Put(ledger))
+	c, err := b.Account(ledgerUrl).MainChain().Get()
+	require.NoError(t, err)
+	require.NoError(t, c.AddEntry(genesis[:], false))
+
+	chainID := sha256.Sum256([]byte("chain"))
+	lda := new(protocol.LiteDataAccount)
+	lda.Url, err = protocol.LiteDataAddress(chainID[:])
+	require.NoError(t, err)
+	require.NoError(t, b.Account(lda.Url).Main().Put(lda))
+	c, err = b.Account(lda.Url).MainChain().Get()
+	require.NoError(t, err)
+	for i := 0; i < 254; i++ {
+		h := sha256.Sum256([]byte{byte(i)})
+		require.NoError(t, c.AddEntry(h[:], false))
+	}
+	require.NoError(t, c.AddEntry(genesis[:], false))
+	require.NoError(t, c.AddEntry(genesis[:], false))
+	require.NoError(t, b.UpdateBPT())
+	require.NoError(t, b.Commit())
+
+	// The shape of mainnet's unreadable chains: no mark point for the last
+	// set and nothing in the head's hash list, so its entries cannot be
+	// located; and no element index for genesis
+	b = db.Begin(true)
+	inner := b.Account(lda.Url).MainChain().Inner()
+	head, err := inner.Head().Get()
+	require.NoError(t, err)
+	require.EqualValues(t, 256, head.Count)
+	h := head.Copy()
+	h.HashList = nil
+	require.NoError(t, inner.Head().Put(h))
+	// v1.4.6 kept no per-position element records either
+	keys := []*record.Key{inner.States(255).Key(), inner.ElementIndex(genesis[:]).Key()}
+	for i := uint64(0); i < 256; i++ {
+		keys = append(keys, inner.Element(i).Key())
+	}
+	require.NoError(t, b.Commit())
+	cs := kv.Begin(nil, true)
+	for _, k := range keys {
+		require.NoError(t, cs.Delete(k))
+	}
+	require.NoError(t, cs.Commit())
+
+	var m database.CollectMetrics
+	_, err = db.Collect(new(ioutil.Buffer), partition, &database.CollectOptions{Metrics: &m, SkipGenesisImports: true})
+	require.NoError(t, err)
+	require.Zero(t, m.Messages.GenesisImports)
 }
