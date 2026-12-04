@@ -1053,7 +1053,12 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 		return 0, nil
 	}
 	acct, err := a.Main().Get()
-	if err != nil {
+	switch {
+	case errors.Is(err, errors.NotFound):
+		// An account with chains but no state (mainnet has some): not a
+		// lite data account
+		return 0, nil
+	case err != nil:
 		return 0, errors.UnknownError.WithFormat("load %v: %w", a.Url(), err)
 	}
 	if _, ok := acct.(*protocol.LiteDataAccount); !ok {

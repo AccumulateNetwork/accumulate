@@ -80,6 +80,12 @@ func TestCollect_SkipGenesisImports(t *testing.T) {
 	for _, h := range append(factom, gh, ah, lost) {
 		require.NoError(t, c.AddEntry(h[:], false))
 	}
+	// An account with a main chain but no state, as mainnet has: not a lite
+	// data account, and no reason to fail
+	c, err = b.Account(protocol.AccountUrl("stateless.acme", "book", "2")).MainChain().Get()
+	require.NoError(t, err)
+	require.NoError(t, c.AddEntry(ah[:], false))
+
 	require.NoError(t, b.Message(gh).Main().Put(genesis))
 	require.NoError(t, b.Message(ah).Main().Put(after))
 	require.NoError(t, b.UpdateBPT())
