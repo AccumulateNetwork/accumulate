@@ -1071,7 +1071,10 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 		// below the first of a run of it
 		for ; i > 0; i-- {
 			e, err := c.Entry(i - 1)
-			if err != nil {
+			switch {
+			case errors.Is(err, errors.NotFound):
+				return i, nil
+			case err != nil:
 				return 0, errors.UnknownError.WithFormat("load %v main chain entry %d: %w", a.Url(), i-1, err)
 			}
 			if *(*[32]byte)(e) != *opts.genesis {
@@ -1094,7 +1097,10 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 		return 0, nil
 	}
 	first, err := c.Entry(0)
-	if err != nil {
+	switch {
+	case errors.Is(err, errors.NotFound):
+		return 0, nil
+	case err != nil:
 		return 0, errors.UnknownError.WithFormat("load %v main chain entry 0: %w", a.Url(), err)
 	}
 	_, err = a.parent.Message(*(*[32]byte)(first)).Main().Get()
@@ -1111,7 +1117,13 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 	found := int64(-1)
 	for k := head.Count - 1; k >= 0; k-- {
 		e, err := c.Entry(k)
-		if err != nil {
+		switch {
+		case errors.Is(err, errors.NotFound):
+			// The entry cannot be read back (a head that stopped on a
+			// mark-set boundary with its mark point missing): skip nothing,
+			// and the entries are looked up as before
+			return 0, nil
+		case err != nil:
 			return 0, errors.UnknownError.WithFormat("load %v main chain entry %d: %w", a.Url(), k, err)
 		}
 		switch {
