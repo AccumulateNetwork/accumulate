@@ -59,18 +59,19 @@ type CollectOptions struct {
 	// message is bound to the chain entry that names it.
 	VerifyMessageHash bool
 
-	// Don't look up the messages named by the main-chain entries of a lite
-	// data account that come before the partition's genesis entry. They are
-	// the Factom entries mainnet's genesis imported: their hashes are on the
-	// chains, but mainnet has never held their transactions (#4656), so the
-	// lookups can only fail, and there are tens of millions of them. They are
-	// counted in [CollectMetrics].Messages.GenesisImports.
-	SkipGenesisImports bool
+	// Count a message that is not held, named by a lite data account's
+	// main-chain entry before the partition's genesis entry, as a genesis
+	// import in [CollectMetrics].Messages.GenesisImports, instead of logging
+	// it as missing. Mainnet's genesis imported whole chains: the Factom
+	// entries, whose transactions mainnet has never held (#4656), and an
+	// earlier network's history, which it does hold. Every entry is still
+	// looked up; only the account of what is not found changes.
+	CountGenesisImports bool
 
 	Metrics *CollectMetrics
 
 	// The partition's genesis entry (its ledger's first main-chain entry),
-	// when SkipGenesisImports is set and the ledger has one
+	// when CountGenesisImports is set and the ledger has one
 	genesis *[32]byte
 }
 
@@ -82,8 +83,8 @@ type CollectMetrics struct {
 		Collecting int
 		Mismatched int // refused by VerifyMessageHash
 
-		// Lite data account main-chain entries before genesis, not looked
-		// up (SkipGenesisImports)
+		// Messages not held, named by a lite data account's main-chain
+		// entry before genesis (CountGenesisImports)
 		GenesisImports int
 	}
 }
@@ -157,7 +158,7 @@ func (batch *Batch) collect(file io.WriteSeeker, partition *url.URL, opts *Colle
 	if opts == nil {
 		opts = new(CollectOptions)
 	}
-	if opts.SkipGenesisImports {
+	if opts.CountGenesisImports {
 		// Work on a copy: the genesis entry belongs to this collection
 		o := *opts
 		opts = &o
@@ -986,13 +987,10 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 			return errors.UnknownError.WithFormat("load %s chain head: %w", c.Name(), err)
 		}
 
-		// Entries before skip are genesis imports, not looked up
-		skip, err := genesisImports(a, c, opts)
+		// Entries before imported were imported at genesis
+		imported, err := genesisImports(a, c, opts)
 		if err != nil {
 			return errors.UnknownError.Wrap(err)
-		}
-		if skip > 0 && opts.Metrics != nil {
-			opts.Metrics.Messages.GenesisImports += int(skip)
 		}
 
 		if head.Count == 0 {
@@ -1000,12 +998,12 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 			continue
 		}
 		// The open mark set: every entry since the last mark point
-		for i := max(head.Count&^c.Inner().MarkMask(), skip); i < head.Count; i++ {
+		for i := head.Count &^ c.Inner().MarkMask(); i < head.Count; i++ {
 			h, err := c.Entry(i)
 			if err != nil {
 				return errors.UnknownError.WithFormat("load %s chain entry %d: %w", c.Name(), i, err)
 			}
-			err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb)
+			err = collectEntryMessage(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb, i < imported)
 			if err != nil {
 				return errors.UnknownError.Wrap(err)
 			}
@@ -1031,10 +1029,7 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 				continue
 			}
 			for j, h := range s.HashList {
-				if int64(i-256+j) < skip {
-					continue
-				}
-				err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb)
+				err = collectEntryMessage(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb, int64(i-256+j) < imported)
 				if err != nil {
 					return errors.UnknownError.Wrap(err)
 				}
@@ -1045,9 +1040,10 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 	return errors.UnknownError.Wrap(err)
 }
 
-// genesisImports returns how many of the chain's first entries are genesis
-// imports (see [CollectOptions].SkipGenesisImports): for the main chain of a
-// lite data account, the index of the partition's genesis entry; otherwise 0.
+// genesisImports returns how many of the chain's first entries were imported
+// at genesis (see [CollectOptions].CountGenesisImports): for the main chain
+// of a lite data account, the index of the partition's genesis entry;
+// otherwise 0.
 func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) {
 	if opts.genesis == nil || c.Name() != "main" {
 		return 0, nil
@@ -1087,28 +1083,10 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 	}
 
 	// Mainnet's v1.4 stores hold no element index for the genesis entry of
-	// these chains, so look for it. An account whose first entry is held was
-	// not imported: nothing to skip, and no reason to walk its chain.
+	// these chains, so look for it
 	head, err := c.Head().Get()
 	if err != nil {
 		return 0, errors.UnknownError.WithFormat("load %v main chain head: %w", a.Url(), err)
-	}
-	if head.Count == 0 {
-		return 0, nil
-	}
-	first, err := c.Entry(0)
-	switch {
-	case errors.Is(err, errors.NotFound):
-		return 0, nil
-	case err != nil:
-		return 0, errors.UnknownError.WithFormat("load %v main chain entry 0: %w", a.Url(), err)
-	}
-	_, err = a.parent.Message(*(*[32]byte)(first)).Main().Get()
-	switch {
-	case err == nil:
-		return 0, nil
-	case !errors.Is(err, errors.NotFound):
-		return 0, errors.UnknownError.WithFormat("load %v main chain entry 0 message: %w", a.Url(), err)
 	}
 
 	// Walk back from the head: only what was written after genesis lies
@@ -1120,8 +1098,8 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 		switch {
 		case errors.Is(err, errors.NotFound):
 			// The entry cannot be read back (a head that stopped on a
-			// mark-set boundary with its mark point missing): skip nothing,
-			// and the entries are looked up as before
+			// mark-set boundary with its mark point missing): count nothing
+			// as imported
 			return 0, nil
 		case err != nil:
 			return 0, errors.UnknownError.WithFormat("load %v main chain entry %d: %w", a.Url(), k, err)
@@ -1134,6 +1112,31 @@ func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) 
 		}
 	}
 	return max(found, 0), nil
+}
+
+// collectEntryMessage is collectMessageHash for a chain entry: when imported
+// (the entry was imported at genesis) a message that is not held is counted
+// as a genesis import, not logged as missing.
+func collectEntryMessage(a *Account, source string, hashes *indexing.Bucket, opts *CollectOptions, h [32]byte, rb *batchRenewer, imported bool) error {
+	if !imported || opts.SkipMessageRefs {
+		return collectMessageHash(a, source, hashes, opts, h, rb)
+	}
+	b := a.parent
+	if rb != nil {
+		b = rb.get()
+	}
+	_, err := b.newMessage(messageKey{h}).Main().Get()
+	switch {
+	case err == nil:
+		return collectMessageHash(a, source, hashes, opts, h, rb)
+	case errors.Is(err, errors.NotFound):
+		if opts.Metrics != nil {
+			opts.Metrics.Messages.GenesisImports++
+		}
+		return nil
+	default:
+		return errors.UnknownError.WithFormat("load %x: %w", h, err)
+	}
 }
 
 func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts *CollectOptions, h [32]byte, rb *batchRenewer) error {

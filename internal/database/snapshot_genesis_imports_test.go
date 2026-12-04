@@ -35,20 +35,21 @@ func (h failedCollects) Handle(ctx context.Context, r slog.Record) error {
 	return nil
 }
 
-// Mainnet's genesis imported the Factom entries into lite data accounts: the
-// hashes of their transactions are on the accounts' main chains, before the
-// genesis entry, but no node holds the transactions (#4656). With
-// SkipGenesisImports, collect does not look those up, counts them apart, and
-// still reports a missing message after genesis.
-func TestCollect_SkipGenesisImports(t *testing.T) {
-	t.Run("Indexed", func(t *testing.T) { testSkipGenesisImports(t, true) })
+// Mainnet's genesis imported whole chains into lite data accounts: the Factom
+// entries, whose transactions no node holds (#4656), and an earlier network's
+// history, which nodes do hold. With CountGenesisImports, collect counts an
+// imported entry whose message is not held apart from missing messages,
+// still collects an imported entry whose message is held, and still reports
+// a missing message after genesis.
+func TestCollect_CountGenesisImports(t *testing.T) {
+	t.Run("Indexed", func(t *testing.T) { testCountGenesisImports(t, true) })
 
 	// Mainnet's v1.4 stores hold no element index for the genesis entry of
 	// the imported chains
-	t.Run("Unindexed", func(t *testing.T) { testSkipGenesisImports(t, false) })
+	t.Run("Unindexed", func(t *testing.T) { testCountGenesisImports(t, false) })
 }
 
-func testSkipGenesisImports(t *testing.T, indexed bool) {
+func testCountGenesisImports(t *testing.T, indexed bool) {
 	partition := protocol.PartitionUrl("BVN0")
 	ledgerUrl := partition.JoinPath(protocol.Ledger)
 
@@ -61,7 +62,8 @@ func testSkipGenesisImports(t *testing.T, indexed bool) {
 	}
 	genesis := msg("genesis")
 	after := msg("after")
-	gh, ah := genesis.Hash(), after.Hash()
+	old := msg("an earlier network's history")
+	gh, ah, oh := genesis.Hash(), after.Hash(), old.Hash()
 	// More than a mark set, so some are read from a mark point's hash list
 	const imported = 300
 	var factom [][32]byte
@@ -89,7 +91,7 @@ func testSkipGenesisImports(t *testing.T, indexed bool) {
 	c, err = b.Account(lda.Url).MainChain().Get()
 	require.NoError(t, err)
 	// Mainnet's chains hold genesis twice in a row
-	for _, h := range append(factom, gh, gh, ah, lost) {
+	for _, h := range append(append([][32]byte{oh}, factom...), gh, gh, ah, lost) {
 		require.NoError(t, c.AddEntry(h[:], false))
 	}
 	// An account with a main chain but no state, as mainnet has: not a lite
@@ -100,6 +102,7 @@ func testSkipGenesisImports(t *testing.T, indexed bool) {
 
 	require.NoError(t, b.Message(gh).Main().Put(genesis))
 	require.NoError(t, b.Message(ah).Main().Put(after))
+	require.NoError(t, b.Message(oh).Main().Put(old))
 	require.NoError(t, b.UpdateBPT())
 	require.NoError(t, b.Commit())
 	if !indexed {
@@ -111,14 +114,23 @@ func testSkipGenesisImports(t *testing.T, indexed bool) {
 		require.NoError(t, cs.Commit())
 	}
 
-	collect := func(skip bool) (imports int, failed int64) {
+	collect := func(count bool) (imports int, failed int64) {
 		n := new(atomic.Int64)
 		old := slog.Default()
 		slog.SetDefault(slog.New(failedCollects{old.Handler(), n}))
 		defer slog.SetDefault(old)
 		var m database.CollectMetrics
-		_, err := db.Collect(new(ioutil.Buffer), partition, &database.CollectOptions{Metrics: &m, SkipGenesisImports: skip})
+		buf := new(ioutil.Buffer)
+		_, err := db.Collect(buf, partition, &database.CollectOptions{Metrics: &m, CountGenesisImports: count})
 		require.NoError(t, err)
+
+		// The imported message that is held reaches the snapshot
+		rdb := database.OpenInMemory(nil)
+		require.NoError(t, database.Restore(rdb, buf, nil))
+		rb := rdb.Begin(false)
+		defer rb.Discard()
+		_, err = rb.Message(oh).Main().Get()
+		require.NoError(t, err, "a held message before genesis must be collected")
 		return m.Messages.GenesisImports, n.Load()
 	}
 
@@ -127,14 +139,14 @@ func testSkipGenesisImports(t *testing.T, indexed bool) {
 	require.EqualValues(t, imported+1, failed, "the Factom entries and the lost one are looked up and fail")
 
 	imports, failed = collect(true)
-	require.Equal(t, imported, imports, "the entries before genesis are imports")
+	require.Equal(t, imported, imports, "the entries before genesis that are not held are imports")
 	require.EqualValues(t, 1, failed, "the entry lost after genesis is still reported")
 }
 
 // A v1.4.6 head that stopped on a mark-set boundary with its mark point
 // missing cannot give its last entries back. Looking for the genesis entry
 // there must not fail the collection: the chain skips nothing.
-func TestCollect_SkipGenesisImportsBoundaryHead(t *testing.T) {
+func TestCollect_CountGenesisImportsBoundaryHead(t *testing.T) {
 	partition := protocol.PartitionUrl("BVN0")
 	ledgerUrl := partition.JoinPath(protocol.Ledger)
 	genesis := sha256.Sum256([]byte("genesis"))
@@ -190,7 +202,7 @@ func TestCollect_SkipGenesisImportsBoundaryHead(t *testing.T) {
 	require.NoError(t, cs.Commit())
 
 	var m database.CollectMetrics
-	_, err = db.Collect(new(ioutil.Buffer), partition, &database.CollectOptions{Metrics: &m, SkipGenesisImports: true})
+	_, err = db.Collect(new(ioutil.Buffer), partition, &database.CollectOptions{Metrics: &m, CountGenesisImports: true})
 	require.NoError(t, err)
 	require.Zero(t, m.Messages.GenesisImports)
 }
