@@ -38,11 +38,12 @@ import (
 )
 
 var flag = struct {
-	Work       string
-	Keep       bool
-	MemProfile string
-	Verify     bool
-	Sidecar    string
+	Work          string
+	Keep          bool
+	MemProfile    string
+	Verify        bool
+	Sidecar       string
+	SidecarFilter string
 }{}
 
 func main() {
@@ -56,8 +57,9 @@ func main() {
 	cmd.Flags().StringVar(&flag.MemProfile, "memprofile", "", "write a heap profile at the end of collect")
 	cmd.Flags().BoolVar(&flag.Verify, "verify", false, "collect the new store again and compare its records with the source's, one by one")
 	cmd.Flags().StringVar(&flag.Sidecar, "sidecar", "", "fold in the mainnet sidecar (#4273): a record the walk from the source's state root needs and the source lacks is read from this LevelDB")
+	cmd.Flags().StringVar(&flag.SidecarFilter, "sidecar-filter", "", "a bloom filter of the sidecar's keys, from the sidecar-filter command: a key it rules out is not read from the sidecar")
 	cmd.Flags().BoolVar(&flag.Keep, "keep-snapshot", false, "keep the intermediate snapshot")
-	cmd.AddCommand(coverageCmd, compareCmd, marksCmd, repairCmd)
+	cmd.AddCommand(coverageCmd, compareCmd, marksCmd, repairCmd, sidecarFilterCmd)
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -113,6 +115,7 @@ type Result struct {
 	VerifyTime      time.Duration
 	Sidecar         string
 	SidecarRecords  int64 // records the walk read from the sidecar
+	SidecarRuledOut int64 // sidecar lookups its key filter answered without reading
 	Mismatched      int   // messages refused: content does not hash to the hash a chain names
 	GenesisImports  int   // not held, named by a lite data account's main-chain entry before genesis
 	Marks           *MarkCheck
@@ -142,7 +145,7 @@ func (r *Result) sidecarString() string {
 	if r.Sidecar == "" {
 		return ""
 	}
-	return fmt.Sprintf("  sidecar %s: %d records read; %d messages refused for not matching their hash\n", r.Sidecar, r.SidecarRecords, r.Mismatched)
+	return fmt.Sprintf("  sidecar %s: %d records read; %d lookups ruled out by its key filter; %d messages refused for not matching their hash\n", r.Sidecar, r.SidecarRecords, r.SidecarRuledOut, r.Mismatched)
 }
 
 // emptyAccountHash is the BPT value v1.4.6 gave every account that holds
@@ -186,7 +189,14 @@ func Convert(src, dst, snap string, partition *url.URL) (*Result, error) {
 			return nil, fmt.Errorf("open sidecar %s: %w", flag.Sidecar, err)
 		}
 		defer func() { _ = side.Close() }()
-		defer func() { r.SidecarRecords = side.hits.Load() }()
+		if flag.SidecarFilter != "" {
+			side.filter, err = loadKeyFilter(flag.SidecarFilter, flag.Sidecar)
+			if err != nil {
+				return nil, fmt.Errorf("sidecar filter: %w", err)
+			}
+			slog.Info("Loaded the sidecar key filter", "keys", side.filter.n, "false-positives", side.filter.falsePositive())
+		}
+		defer func() { r.SidecarRecords, r.SidecarRuledOut = side.hits.Load(), side.ruled.Load() }()
 		r.Sidecar = flag.Sidecar
 		lsrc, _ := sdb.Store()
 		sdb = database.New(overlay.Open(lsrc, side), logging.Nop{})

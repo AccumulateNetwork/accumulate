@@ -28,8 +28,10 @@ import (
 // sidecarSupplies); for any other key it reports not found without reading.
 type sidecarStore struct {
 	db      *leveldb.DB
+	filter  *keyFilter // when given, a key it rules out is not read
 	hits    atomic.Int64
 	refused atomic.Int64
+	ruled   atomic.Int64 // lookups the filter answered
 }
 
 // sidecarSupplies reports whether the sidecar may answer for key: a
@@ -76,6 +78,10 @@ func (s *sidecarStore) Begin(prefix *record.Key, writable bool) keyvalue.ChangeS
 				return nil, (*database.NotFoundError)(key)
 			}
 			h := key.Hash()
+			if s.filter != nil && !s.filter.mayHold(h[:]) {
+				s.ruled.Add(1)
+				return nil, (*database.NotFoundError)(key)
+			}
 			v, err := s.db.Get(h[:], nil)
 			switch {
 			case err == nil:
