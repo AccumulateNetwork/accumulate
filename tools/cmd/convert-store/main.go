@@ -114,13 +114,14 @@ type Result struct {
 	Sidecar         string
 	SidecarRecords  int64 // records the walk read from the sidecar
 	Mismatched      int   // messages refused: content does not hash to the hash a chain names
+	GenesisImports  int   // lite data account main-chain entries before genesis: Factom imports, never held
 	Marks           *MarkCheck
 	Repair          *MarkRepair
 }
 
 func (r *Result) String() string {
 	return fmt.Sprintf("partition %s\n  source BPT root    %x\n  converted BPT root %x\n  snapshot %d bytes, %d messages\n  collect %v, restore %v\n",
-		r.Partition, r.SourceRoot, r.ConvertRoot, r.SnapshotSize, r.Messages, r.Collect.Round(time.Millisecond), r.Restore.Round(time.Millisecond)) + r.sidecarString() + r.bptString() + r.repairString() + r.marksString() + fmt.Sprintf("  messages named by a chain but not held: %d (listed in the .missing-messages file)\n", r.MissingMessages) + r.verifyString()
+		r.Partition, r.SourceRoot, r.ConvertRoot, r.SnapshotSize, r.Messages, r.Collect.Round(time.Millisecond), r.Restore.Round(time.Millisecond)) + r.sidecarString() + r.bptString() + r.repairString() + r.marksString() + fmt.Sprintf("  Factom entries imported at genesis, whose transactions mainnet never held: %d (not looked up)\n", r.GenesisImports) + fmt.Sprintf("  other messages named by a chain but not held: %d (listed in the .missing-messages file)\n", r.MissingMessages) + r.verifyString()
 }
 
 func (r *Result) repairString() string {
@@ -212,7 +213,7 @@ func Convert(src, dst, snap string, partition *url.URL) (*Result, error) {
 	start := time.Now()
 	var metrics database.CollectMetrics
 	slog.Info("Collecting", "source", src, "snapshot", snap)
-	_, err = sdb.Collect(f, partition, &database.CollectOptions{Metrics: &metrics, VerifyMessageHash: true})
+	_, err = sdb.Collect(f, partition, &database.CollectOptions{Metrics: &metrics, VerifyMessageHash: true, SkipGenesisImports: true})
 	if err != nil {
 		return nil, fmt.Errorf("collect: %w", err)
 	}
@@ -220,6 +221,7 @@ func Convert(src, dst, snap string, partition *url.URL) (*Result, error) {
 	slog.Info("Collected", "took", r.Collect, "peak-rss", peakRSS())
 	r.Messages = metrics.Messages.Count
 	r.Mismatched = metrics.Messages.Mismatched
+	r.GenesisImports = metrics.Messages.GenesisImports
 	if st, err := f.Stat(); err == nil {
 		r.SnapshotSize = st.Size()
 	}
@@ -293,7 +295,7 @@ func Convert(src, dst, snap string, partition *url.URL) (*Result, error) {
 	start = time.Now()
 	slog.Info("Collecting the converted store", "snapshot", vpath)
 	missingQuiet.Store(true)
-	_, err = ddb.Collect(vf, partition, nil)
+	_, err = ddb.Collect(vf, partition, &database.CollectOptions{SkipGenesisImports: true})
 	if err != nil {
 		return r, fmt.Errorf("collect the converted store: %w", err)
 	}

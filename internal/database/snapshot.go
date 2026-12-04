@@ -59,7 +59,19 @@ type CollectOptions struct {
 	// message is bound to the chain entry that names it.
 	VerifyMessageHash bool
 
+	// Don't look up the messages named by the main-chain entries of a lite
+	// data account that come before the partition's genesis entry. They are
+	// the Factom entries mainnet's genesis imported: their hashes are on the
+	// chains, but mainnet has never held their transactions (#4656), so the
+	// lookups can only fail, and there are tens of millions of them. They are
+	// counted in [CollectMetrics].Messages.GenesisImports.
+	SkipGenesisImports bool
+
 	Metrics *CollectMetrics
+
+	// The partition's genesis entry (its ledger's first main-chain entry),
+	// when SkipGenesisImports is set and the ledger has one
+	genesis *[32]byte
 }
 
 // AI: CollectMetrics tracks metrics about the snapshot collection process, such
@@ -69,6 +81,10 @@ type CollectMetrics struct {
 		Count      int
 		Collecting int
 		Mismatched int // refused by VerifyMessageHash
+
+		// Lite data account main-chain entries before genesis, not looked
+		// up (SkipGenesisImports)
+		GenesisImports int
 	}
 }
 
@@ -140,6 +156,18 @@ func (batch *Batch) collect(file io.WriteSeeker, partition *url.URL, opts *Colle
 	//AI: Ensure options are always non-nil for downstream logic.
 	if opts == nil {
 		opts = new(CollectOptions)
+	}
+	if opts.SkipGenesisImports {
+		// Work on a copy: the genesis entry belongs to this collection
+		o := *opts
+		opts = &o
+		h, err := batch.Account(partition.JoinPath(protocol.Ledger)).MainChain().Entry(0)
+		switch {
+		case err == nil:
+			opts.genesis = (*[32]byte)(h)
+		case !errors.Is(err, errors.NotFound):
+			return nil, errors.UnknownError.WithFormat("load the genesis entry: %w", err)
+		}
 	}
 
 	//AI: Log the start of the snapshot collection process.
@@ -957,12 +985,22 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 		if err != nil {
 			return errors.UnknownError.WithFormat("load %s chain head: %w", c.Name(), err)
 		}
+
+		// Entries before skip are genesis imports, not looked up
+		skip, err := genesisImports(a, c, opts)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+		if skip > 0 && opts.Metrics != nil {
+			opts.Metrics.Messages.GenesisImports += int(skip)
+		}
+
 		if head.Count == 0 {
 			// Not return: that skipped every chain listed after an empty one
 			continue
 		}
 		// The open mark set: every entry since the last mark point
-		for i := head.Count &^ c.Inner().MarkMask(); i < head.Count; i++ {
+		for i := max(head.Count&^c.Inner().MarkMask(), skip); i < head.Count; i++ {
 			h, err := c.Entry(i)
 			if err != nil {
 				return errors.UnknownError.WithFormat("load %s chain entry %d: %w", c.Name(), i, err)
@@ -992,7 +1030,10 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 				}
 				continue
 			}
-			for _, h := range s.HashList {
+			for j, h := range s.HashList {
+				if int64(i-256+j) < skip {
+					continue
+				}
 				err = collectMessageHash(a, c.Name()+" chain", hashes, opts, *(*[32]byte)(h), rb)
 				if err != nil {
 					return errors.UnknownError.Wrap(err)
@@ -1002,6 +1043,32 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 	}
 
 	return errors.UnknownError.Wrap(err)
+}
+
+// genesisImports returns how many of the chain's first entries are genesis
+// imports (see [CollectOptions].SkipGenesisImports): for the main chain of a
+// lite data account, the index of the partition's genesis entry; otherwise 0.
+func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) {
+	if opts.genesis == nil || c.Name() != "main" {
+		return 0, nil
+	}
+	acct, err := a.Main().Get()
+	if err != nil {
+		return 0, errors.UnknownError.WithFormat("load %v: %w", a.Url(), err)
+	}
+	if _, ok := acct.(*protocol.LiteDataAccount); !ok {
+		return 0, nil
+	}
+	i, err := c.IndexOf(opts.genesis[:])
+	switch {
+	case err == nil:
+		return i, nil
+	case errors.Is(err, errors.NotFound):
+		// Created after genesis: nothing was imported
+		return 0, nil
+	default:
+		return 0, errors.UnknownError.WithFormat("find genesis in %v main chain: %w", a.Url(), err)
+	}
 }
 
 func collectMessageHash(a *Account, source string, hashes *indexing.Bucket, opts *CollectOptions, h [32]byte, rb *batchRenewer) error {

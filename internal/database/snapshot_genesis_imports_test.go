@@ -1,0 +1,106 @@
+// Copyright 2026 The Accumulate Authors
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+package database_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"log/slog"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gitlab.com/accumulatenetwork/accumulate/exp/ioutil"
+	"gitlab.com/accumulatenetwork/accumulate/internal/database"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/protocol"
+)
+
+// failedCollects counts the "Failed to collect message" errors collect logs.
+type failedCollects struct {
+	slog.Handler
+	n *atomic.Int64
+}
+
+func (h failedCollects) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "Failed to collect message" {
+		h.n.Add(1)
+	}
+	return nil
+}
+
+// Mainnet's genesis imported the Factom entries into lite data accounts: the
+// hashes of their transactions are on the accounts' main chains, before the
+// genesis entry, but no node holds the transactions (#4656). With
+// SkipGenesisImports, collect does not look those up, counts them apart, and
+// still reports a missing message after genesis.
+func TestCollect_SkipGenesisImports(t *testing.T) {
+	partition := protocol.PartitionUrl("BVN0")
+	ledgerUrl := partition.JoinPath(protocol.Ledger)
+
+	msg := func(memo string) messaging.Message {
+		txn := new(protocol.Transaction)
+		txn.Header.Principal = protocol.AcmeUrl()
+		txn.Header.Memo = memo
+		txn.Body = new(protocol.SystemGenesis)
+		return &messaging.TransactionMessage{Transaction: txn}
+	}
+	genesis := msg("genesis")
+	after := msg("after")
+	gh, ah := genesis.Hash(), after.Hash()
+	// More than a mark set, so some are read from a mark point's hash list
+	const imported = 300
+	var factom [][32]byte
+	for i := 0; i < imported; i++ {
+		factom = append(factom, sha256.Sum256([]byte{byte(i), byte(i >> 8)}))
+	}
+	lost := sha256.Sum256([]byte("lost after genesis"))
+
+	db := database.OpenInMemory(nil)
+	b := db.Begin(true)
+	defer b.Discard()
+	ledger := new(protocol.SystemLedger)
+	ledger.Url = ledgerUrl
+	require.NoError(t, b.Account(ledgerUrl).Main().Put(ledger))
+	c, err := b.Account(ledgerUrl).MainChain().Get()
+	require.NoError(t, err)
+	require.NoError(t, c.AddEntry(gh[:], false))
+
+	chainID := sha256.Sum256([]byte("chain"))
+	lda := new(protocol.LiteDataAccount)
+	lda.Url, err = protocol.LiteDataAddress(chainID[:])
+	require.NoError(t, err)
+	require.NoError(t, b.Account(lda.Url).Main().Put(lda))
+	c, err = b.Account(lda.Url).MainChain().Get()
+	require.NoError(t, err)
+	for _, h := range append(factom, gh, ah, lost) {
+		require.NoError(t, c.AddEntry(h[:], false))
+	}
+	require.NoError(t, b.Message(gh).Main().Put(genesis))
+	require.NoError(t, b.Message(ah).Main().Put(after))
+	require.NoError(t, b.UpdateBPT())
+	require.NoError(t, b.Commit())
+
+	collect := func(skip bool) (imports int, failed int64) {
+		n := new(atomic.Int64)
+		old := slog.Default()
+		slog.SetDefault(slog.New(failedCollects{old.Handler(), n}))
+		defer slog.SetDefault(old)
+		var m database.CollectMetrics
+		_, err := db.Collect(new(ioutil.Buffer), partition, &database.CollectOptions{Metrics: &m, SkipGenesisImports: skip})
+		require.NoError(t, err)
+		return m.Messages.GenesisImports, n.Load()
+	}
+
+	imports, failed := collect(false)
+	require.Zero(t, imports)
+	require.EqualValues(t, imported+1, failed, "the Factom entries and the lost one are looked up and fail")
+
+	imports, failed = collect(true)
+	require.Equal(t, imported, imports, "the entries before genesis are imports")
+	require.EqualValues(t, 1, failed, "the entry lost after genesis is still reported")
+}
