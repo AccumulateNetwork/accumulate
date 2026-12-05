@@ -491,6 +491,11 @@ func TestMLDSA87FeeExamples(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, Fee(29), sigFee)
 		require.Equal(t, Fee(328), sigFee+txnFee-FeeSignature)
+
+		// Multisignature: the initiator and two more MLDSA87 signers
+		other, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Starbase)
+		require.NoError(t, err)
+		require.Equal(t, Fee(386), sigFee+txnFee-FeeSignature+2*other)
 	})
 
 	t.Run("Memo boundary", func(t *testing.T) {
