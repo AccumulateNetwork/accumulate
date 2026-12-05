@@ -448,10 +448,10 @@ func TestMLDSA87FeeExamples(t *testing.T) {
 		memo, layers  int
 		size, v, fees int
 	}{
-		{"MLDSA87, no memo", SignatureTypeMLDSA87, 0, 0, 7294, 75, 1},
-		{"MLDSA87, 300-byte memo", SignatureTypeMLDSA87, 300, 0, 7597, 378, 2},
-		{"MLDSA87, one delegation", SignatureTypeMLDSA87, 0, 1, 7322, 103, 2},
-		{"MLDSA87, two delegations", SignatureTypeMLDSA87, 0, 2, 7352, 133, 3},
+		{"MLDSA87, no memo", SignatureTypeMLDSA87, 0, 0, 7294, 75, 29},
+		{"MLDSA87, 300-byte memo", SignatureTypeMLDSA87, 300, 0, 7597, 378, 30},
+		{"MLDSA87, one delegation", SignatureTypeMLDSA87, 0, 1, 7322, 103, 30},
+		{"MLDSA87, two delegations", SignatureTypeMLDSA87, 0, 2, 7352, 133, 31},
 		{"Ed25519, no memo", SignatureTypeED25519, 0, 0, 169, 169, 1},
 		{"Ed25519, 300-byte memo", SignatureTypeED25519, 300, 0, 472, 472, 2},
 		{"Ed25519, one delegation", SignatureTypeED25519, 0, 1, 197, 197, 2},
@@ -489,7 +489,12 @@ func TestMLDSA87FeeExamples(t *testing.T) {
 		require.NoError(t, err)
 		txnFee, err := s.ComputeTransactionFee(txn)
 		require.NoError(t, err)
-		require.Equal(t, Fee(300), sigFee+txnFee-FeeSignature)
+		require.Equal(t, Fee(328), sigFee+txnFee-FeeSignature)
+
+		// Multisignature: the initiator and two more MLDSA87 signers
+		other, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Starbase)
+		require.NoError(t, err)
+		require.Equal(t, Fee(386), sigFee+txnFee-FeeSignature+2*other)
 	})
 
 	t.Run("Memo boundary", func(t *testing.T) {
@@ -600,6 +605,10 @@ func TestSignatureStructureAndFee(t *testing.T) {
 			for _, c := range []struct{ v, chunks int }{
 				{255, 1}, {256, 1}, {257, 2}, {511, 2}, {512, 2}, {513, 3}, {1024, 4}, {1025, 0},
 			} {
+				// The fee is charged on the full size S = V + F
+				if typ == SignatureTypeMLDSA87 && c.chunks != 0 {
+					c.chunks = (c.v + MLDSA87PublicKeySize + MLDSA87SignatureSize + 255) / 256
+				}
 				sig := sizedSignature(t, typ, 0, c.v)
 				require.NotNil(t, sig, "%v V=%d", typ, c.v)
 				sz, err := MeasureUserSignature(sig)
@@ -615,6 +624,21 @@ func TestSignatureStructureAndFee(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, Fee(c.chunks), fee, "%v V=%d", typ, c.v)
 			}
+		}
+	})
+
+	t.Run("MLDSA87 fee is on the full size", func(t *testing.T) {
+		// S = 7,424, 7,425 and 8,243 give 29, 30 and 33 chunks
+		const f = MLDSA87PublicKeySize + MLDSA87SignatureSize
+		for _, c := range []struct{ s, chunks int }{{7424, 29}, {7425, 30}, {8243, 33}} {
+			sig := sizedSignature(t, SignatureTypeMLDSA87, 0, c.s-f)
+			require.NotNil(t, sig)
+			sz, err := MeasureUserSignature(sig)
+			require.NoError(t, err)
+			require.Equal(t, c.s, sz.Size)
+			fee, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Starbase)
+			require.NoError(t, err)
+			require.Equal(t, Fee(c.chunks), fee, "S=%d", c.s)
 		}
 	})
 
