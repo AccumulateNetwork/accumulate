@@ -143,14 +143,16 @@ direction stated there. Nothing else counts as done.
 
 ## 2. Status and runtime detection
 
-| Feature | AIP | Executor version (label) | Value on this release line |
+| Feature | AIP | Executor version (label) | Value on main |
 | ------- | --- | ------------------------ | -------------------------- |
 | `mldsa87` signatures, structural check, fee on the full size | AIP-057 | `v2-starbase` | 10 |
 | `SetSignaturePolicy`, key book policy, `families` on votes | AIP-058 | `v2-wallops` | 11 |
 | `slhdsaShake256s` signatures, family `slhdsa` | AIP-061 | `v2-wallops` | 11 |
 
-Neither version is active on mainnet yet. The numeric values are assigned
-per release line; compare labels, not numbers.
+Neither version is active on mainnet yet. Executor version numbers differ
+between release lines: `v2-starbase` is 10 on main and 12 on the
+dagbft-integration line. A wallet MUST compare version labels, in the order
+below, and MUST NOT compare numbers.
 
 Before activation, an envelope that contains a gated element anywhere is
 rejected as a whole with status `badRequest` (400) and the message
@@ -225,9 +227,9 @@ mnemonic checksum against the BIP-39 English word list before use.
   default and always uses an empty passphrase. A wallet SHOULD create
   24-word mnemonics and SHOULD warn when it derives an ML-DSA-87 key from a
   shorter one (AIP-057 section 5).
-- Vector `derive-mldsa87-passphrase-0` uses the passphrase `TREZOR` to test a
-  BIP-39 implementation that supports passphrases; a wallet that follows the
-  reference wallet never sets one.
+- Vector `derive-mldsa87-passphrase-0` is the standard BIP-39 passphrase
+  case (the 24-word reference mnemonic with passphrase `TREZOR`). The
+  reference wallet uses an empty passphrase.
 
 ### 4.2 Paths and schemes
 
@@ -421,9 +423,15 @@ cannot initiate with a Merkle hash` (or `slhdsaShake256s ...`). A secondary
 (non-initiating) signature of either type is valid on a transaction initiated
 by any type. Vectors `neg-*-merkle-initiator`,
 `neg-mldsa87-initiator-unset` (Initiator left zero: status `badRequest`,
-`missing initiator`), `neg-mldsa87-initiator-without-publickey` (Initiator
-from metadata without `PublicKey`: the signature verifies but does not
-initiate).
+`missing initiator`) and `neg-mldsa87-initiator-without-publickey`
+(Initiator from metadata without `PublicKey`). In the second case the
+signature verifies but does not initiate. It is processed as a secondary
+signature: charged its own signature fee only and added to its page's
+signature set. Nothing marks the transaction initiated, so it is never ready
+and never executes; when the page's threshold is met, the page's vote is
+refused at the principal with status `notAllowed` (405), `<transaction ID>
+has not been initiated`. The wallet MUST set `Initiator` to `H_md` of the
+initiating signature before computing `H_tx`.
 
 Signing a pending transaction: since `M` depends only on `H_md` and `H_tx`, a
 secondary signer can sign from the transaction hash alone.
@@ -702,6 +710,7 @@ Before submitting on a book with a policy (or a policy change):
 | badRequest (400) | `invalid user signature: ...` | Delegation does not end in a key signature. |
 | unauthenticated (401) | `invalid signature` | Verification failed: wrong mode, context, message, key or transaction (vectors `neg-*` crypto cases). |
 | badRequest (400) | `missing initiator` | Header `Initiator` is zero. |
+| notAllowed (405) | `<transaction ID> has not been initiated` | A vote reached a transaction that no signature initiated: `Initiator` did not equal the initiating signature's `H_md` (section 7). |
 | badTimestamp (412) | `initial signature does not have a timestamp` | Initiator without `Timestamp`. |
 | insufficientCredits (402) | `... has insufficient credits: have X, want Y` | Signer cannot pay; see section 9.3. |
 | unauthorized (403) | `<page> cannot sign with family <f>: <book> does not accept it` | Policy refuses the family. |
@@ -721,7 +730,7 @@ Before submitting on a book with a policy (or a policy change):
 A transaction whose signatures meet a threshold but not the required
 families stays pending; no error is returned. A signature that does not
 initiate because `Initiator` does not equal its `H_md` is processed as a
-secondary signature.
+secondary signature, and the transaction never executes (section 7).
 
 ## 12. Platform notes: Dart and Flutter
 
@@ -795,7 +804,7 @@ checked by verifying (step 7), and your deterministic test path by equality.
 | `derive-mldsa87-aip057-1` | same, index 1 |
 | `derive-mldsa87-aip057-2` | same, index 2 |
 | `derive-mldsa87-12word-0` | second 12-word mnemonic |
-| `derive-mldsa87-passphrase-0` | 24-word mnemonic with passphrase `TREZOR` |
+| `derive-mldsa87-passphrase-0` | standard BIP-39 passphrase case: 24-word mnemonic, passphrase `TREZOR` |
 | `derive-ed25519-0` | SLIP-10 ed25519, index 0': seed, public key, key hash, AC1, AS1, lite identity |
 | `derive-ed25519-1` | same, index 1' |
 | `derive-eth-0` | BIP-32 secp256k1 at `m/44'/60'/0'/0/0`: key, 65-byte public key, 20-byte hash, `0x` text, lite identity |
@@ -840,14 +849,14 @@ checked by verifying (step 7), and your deterministic test path by equality.
 | `neg-mldsa87-prefix-twice` | M' signed as the message fails |
 | `neg-mldsa87-no-outer-sha256` | `H_md \|\| H_tx` signed fails |
 | `neg-mldsa87-prehash-representative` | OID \|\| SHA-256(M) signed as pure fails |
-| `neg-mldsa87-hashmldsa` | HashML-DSA internal message (first byte 01) is the wrong mode; no signature given |
+| `neg-mldsa87-hashmldsa` | real HashML-DSA (SHA-256) signature fails; internal message starts with 01 |
 | `neg-mldsa87-publickey-2591` | structural reject, exact message |
 | `neg-mldsa87-publickey-2593` | same |
 | `neg-mldsa87-signature-4626` | same |
 | `neg-mldsa87-signature-4628` | same |
 | `neg-mldsa87-merkle-initiator` | client refuses Merkle initiation |
 | `neg-mldsa87-initiator-unset` | zero Initiator: `missing initiator` |
-| `neg-mldsa87-initiator-without-publickey` | wrong Initiator: signature verifies but does not initiate |
+| `neg-mldsa87-initiator-without-publickey` | wrong Initiator: signature verifies, does not initiate, transaction never executes |
 | `neg-slhdsa-empty-context` | empty context fails |
 | `neg-slhdsa-mldsa-context` | ML-DSA-87 context fails |
 | `neg-slhdsa-wrong-context` | context `accumulate/sig/slhdsa/v2` fails |
@@ -890,7 +899,12 @@ How to use each kind:
   compare the JSON; compare `binarySha256`.
 
 Regenerating (maintainers): `PQ_WALLET_VECTORS_UPDATE=1 go test ./protocol
--run TestPQWalletVectors`.
+-run TestPQWalletVectors`. The HashML-DSA signature of
+`neg-mldsa87-hashmldsa` comes from `testdata/pq-wallet-hashmldsa87.json`,
+which `tools/mldsa-xtest` (Go 1.27 `crypto/mldsa`, external mu) generates
+with `MLDSA_XTEST_UPDATE=1 go test -run TestHashMLDSA` and checks against
+FIPS 204 `Verify_internal` and the NIST ACVP HashML-DSA vector; CIRCL, which
+the protocol uses, has no HashML-DSA signer.
 
 ## 14. Sources
 

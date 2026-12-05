@@ -72,9 +72,9 @@ func (v ExecutorVersion) V2KourouEnabled() bool {
 }
 
 // V2StarbaseEnabled checks if the version is at least V2 Starbase. Starbase
-// enables ML-DSA-87 user signatures, the structural signature check, and the
-// signature fee that excludes the fixed ML-DSA-87 key and signature bytes
-// (AIP-057).
+// enables ML-DSA-87 user signatures, the structural signature check (whose
+// size limit excludes the fixed ML-DSA-87 key and signature bytes), and the
+// signature fee on the full signature size (AIP-057).
 func (v ExecutorVersion) V2StarbaseEnabled() bool {
 	return v >= ExecutorVersionV2Starbase
 }
