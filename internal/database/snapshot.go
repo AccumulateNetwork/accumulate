@@ -1009,9 +1009,22 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 			}
 		}
 
+		// The closed mark sets, the last one included when the count is on a
+		// mark boundary: the open-set loop above then covers nothing, and
+		// stopping below the count left that set's messages uncollected
 		var gotMP bool
-		for i := 256; i < int(head.Count); i += 256 {
-			s, err := c.State(int64(i) - 1)
+		for i := 256; i <= int(head.Count); i += 256 {
+			var s *merkle.State
+			var err error
+			if i == int(head.Count) && len(head.HashList) == 256 {
+				// v1.4.6 left a head on a mark boundary holding the closed
+				// set, with no mark point for it (see convert-store's
+				// RepairMarks); the DAG-BFT line clears the head's hashes
+				// when it writes the mark point
+				s = head
+			} else {
+				s, err = c.State(int64(i) - 1)
+			}
 			switch {
 			case err == nil:
 				gotMP = true
