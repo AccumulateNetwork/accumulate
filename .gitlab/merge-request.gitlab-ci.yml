@@ -13,3 +13,31 @@ mr bott:
     PROJECT: $CI_PROJECT_PATH
     MERGE_REQUEST: $CI_MERGE_REQUEST_IID
   trigger: accumulatenetwork/core/gitlab-bot
+# The cross-tests of the post-quantum signature types (AIP-057, AIP-061) are
+# separate modules, so that the main module keeps its Go version; `go test
+# ./...` from the root does not run them. Each runs with the Go version its
+# go.mod requires.
+.xtest:
+  extends: [ .go ]
+  needs: []
+  rules:
+  - if: $CI_PIPELINE_SOURCE == 'merge_request_event'
+  variables:
+    GIT_SUBMODULE_STRATEGY: recursive
+    GOMODCACHE: ''
+    GOLANGCI_LINT_CACHE: ''
+  cache: []
+
+mldsa xtest:
+  extends: .xtest
+  image: golang:1.27
+  script:
+  - cd tools/mldsa-xtest
+  - go test -count=1 -v ./...
+
+slhdsa xtest:
+  extends: .xtest
+  image: golang:1.25
+  script:
+  - cd tools/slhdsa-xtest
+  - go test -count=1 -v -timeout 30m ./...

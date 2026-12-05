@@ -40,8 +40,13 @@ ExecutorVersion:
     label: v2-starbase
     description: enables ML-DSA-87 user signatures (AIP-057)
 
-  VNext:
+  V2Wallops:
     value: 11
+    label: v2-wallops
+    description: enables signature-type policies on key books (AIP-058)
+
+  VNext:
+    value: 12
     description: is a placeholder for testing. DO NOT USE
 
 PartitionType:
@@ -133,6 +138,34 @@ SignatureType:
   MLDSA87:
     value: 18
     description: represents an ML-DSA-87 (FIPS 204) signature
+  SLHDSAShake256s:
+    value: 19
+    label: slhdsaShake256s
+    description: represents an SLH-DSA-SHAKE-256s (FIPS 205) signature
+
+SignatureFamily:
+  Unknown:
+    value: 0
+    description: is used when the signature family is not known
+  Ed25519:
+    value: 1
+    description: is the Ed25519 family (LegacyED25519, ED25519, RCD1)
+  Secp256k1:
+    value: 2
+    description: is the secp256k1 family (BTC, BTCLegacy, ETH, TypedData)
+  Rsa:
+    value: 3
+    description: is the RSA family (RsaSha256)
+  EcdsaNist:
+    value: 4
+    label: ecdsa-nist
+    description: is the policy identifier of the EcdsaSha256 signature type
+  MLDSA:
+    value: 5
+    description: is the ML-DSA family (MLDSA87)
+  SLHDSA:
+    value: 6
+    description: is the SLH-DSA family (SLHDSAShake256s)
 
 KeyPageOperationType:
   Unknown:
@@ -159,6 +192,9 @@ KeyPageOperationType:
   SetResponseThreshold:
     value: 7
     description: sets the response threshold
+  SetSignaturePolicy:
+    value: 8
+    description: sets the signature families a key book accepts and requires
 
 AccountAuthOperationType:
   Unknown:

@@ -79,6 +79,14 @@ func (b *LiteIdentityBuilder) Generate(seedParts ...any) *LiteIdentityBuilder {
 		}
 		b.Key = addr
 		return b.For(addr)
+	case protocol.SignatureTypeSLHDSAShake256s:
+		addr, err := address.FromSLHDSAShake256sSeeds(slhdsaSeedsFromSeed(seed.Hash()))
+		if err != nil {
+			b.errorf(errors.BadRequest, "generate key: %w", err)
+			return b
+		}
+		b.Key = addr
+		return b.For(addr)
 	default:
 		b.errorf(errors.BadRequest, "generating %v keys is not supported", typ)
 		return b

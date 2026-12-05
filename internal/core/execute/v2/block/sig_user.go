@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"strings"
 
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
@@ -45,6 +46,12 @@ func init() {
 	registerConditionalExec[UserSignature](&signatureExecutors,
 		func(ctx *SignatureContext) bool { return ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() },
 		protocol.SignatureTypeMLDSA87,
+	)
+
+	// Wallops: SLH-DSA-SHAKE-256s signatures
+	registerConditionalExec[UserSignature](&signatureExecutors,
+		func(ctx *SignatureContext) bool { return ctx.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() },
+		protocol.SignatureTypeSLHDSAShake256s,
 	)
 }
 
@@ -109,6 +116,13 @@ func (x UserSignature) check(batch *database.Batch, ctx *userSigContext) error {
 		return errors.BadRequest.WithFormat("unsupported signature type %v", ctx.keySig.Type())
 	}
 
+	// An SLHDSAShake256s key signature, directly or within a delegated
+	// signature, is not supported before Wallops
+	if ctx.keySig.Type() == protocol.SignatureTypeSLHDSAShake256s &&
+		!ctx.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
+		return errors.BadRequest.WithFormat("unsupported signature type %v", ctx.keySig.Type())
+	}
+
 	// From Starbase, check the structure of the signature (delegation, exact
 	// key and signature lengths, and size) for every signer, before
 	// verification and before any fee is computed
@@ -155,6 +169,14 @@ func (x UserSignature) check(batch *database.Batch, ctx *userSigContext) error {
 	err = x.verifySigner(batch, ctx)
 	if err != nil {
 		return errors.UnknownError.Wrap(err)
+	}
+
+	// Check the signature family against the policy of the signer's book
+	if ctx.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
+		err = x.checkSignaturePolicy(batch, ctx)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
 	}
 
 	// Verify the signer can pay
@@ -286,6 +308,30 @@ func (UserSignature) verifySigner(batch *database.Batch, ctx *userSigContext) er
 		return errors.BadTimestamp.WithFormat("invalid timestamp: have %d, got %d", ctx.keyEntry.GetLastUsedOn(), ctx.keySig.GetTimestamp())
 	}
 
+	return nil
+}
+
+// checkSignaturePolicy rejects a key signature for a page whose book has a
+// signature policy if the signature type has no family or if the book does not
+// accept its family (AIP-058 section 4).
+func (UserSignature) checkSignaturePolicy(batch *database.Batch, ctx *userSigContext) error {
+	book, err := chain.LoadSignerBook(batch, ctx.signer)
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+	if book == nil || !book.HasSignaturePolicy() {
+		return nil
+	}
+
+	family, ok := chain.KeySignatureFamily(ctx.keySig)
+	if !ok {
+		return errors.Unauthorized.WithFormat("%v cannot sign with %v: the signature type has no family and %v has a signature policy",
+			ctx.signer.GetUrl(), ctx.keySig.Type(), book.Url)
+	}
+	if len(book.AcceptedFamilies) > 0 && !protocol.SignatureFamilySetContains(book.AcceptedFamilies, family) {
+		return errors.Unauthorized.WithFormat("%v cannot sign with family %v: %v does not accept it",
+			ctx.signer.GetUrl(), family, book.Url)
+	}
 	return nil
 }
 

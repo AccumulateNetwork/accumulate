@@ -28,12 +28,17 @@ import (
 // through the real executors and this layer.
 type gatedExecutor struct {
 	execute.Executor
-	calls int
+	calls   int
+	version protocol.ExecutorVersion // V2Kourou if zero
 }
 
 func (x *gatedExecutor) Validate(env *messaging.Envelope, _ bool) ([]*protocol.TransactionStatus, error) {
 	x.calls++
-	err := execute.CheckEnvelopeSignatureTypes(protocol.ExecutorVersionV2Kourou, env)
+	v := x.version
+	if v == 0 {
+		v = protocol.ExecutorVersionV2Kourou
+	}
+	err := execute.CheckEnvelopeWireElements(v, v, env)
 	if err != nil {
 		return nil, errors.UnknownError.Wrap(err)
 	}
@@ -84,27 +89,40 @@ func TestMLDSA87EnvelopeResultMatchesUndecodable(t *testing.T) {
 		},
 	}
 	for name, env := range cases {
-		t.Run(name, func(t *testing.T) { testMLDSA87EnvelopeResult(t, env, ml) })
+		t.Run(name, func(t *testing.T) { testGatedEnvelopeResult(t, env, ml, protocol.ExecutorVersionV2Kourou) })
 	}
 }
 
-func testMLDSA87EnvelopeResult(t *testing.T, env *messaging.Envelope, ml *protocol.MLDSA87Signature) {
+// testGatedEnvelopeResult checks that, at the given executor version, the
+// envelope that holds the gated element (a signature or a key page operation)
+// gets the result of the same envelope with the element's type replaced by
+// one no release knows.
+func testGatedEnvelopeResult(t *testing.T, env *messaging.Envelope, elem interface{ MarshalBinary() ([]byte, error) }, version protocol.ExecutorVersion) {
 	good, err := env.MarshalBinary()
 	require.NoError(t, err)
 
-	// The same bytes with the MLDSA87 type (18) replaced by a type no
-	// release knows: this binary fails to decode them exactly where a
-	// release without MLDSA87 fails to decode the original
-	mlBytes, err := ml.MarshalBinary()
+	// The same bytes with the gated type (signature type 18 or 19, operation
+	// type 8) replaced by a type no release knows: this binary fails to
+	// decode them exactly where a release without the type fails to decode
+	// the original
+	elemBytes, err := elem.MarshalBinary()
 	require.NoError(t, err)
-	require.Equal(t, []byte{0x01, 0x12}, mlBytes[:2])
-	i := bytes.Index(good, mlBytes)
+	require.Equal(t, byte(0x01), elemBytes[0])
+	i := bytes.Index(good, elemBytes)
 	require.Positive(t, i)
 	undecodable := bytes.Clone(good)
 	undecodable[i+1] = 0x7f
+	testGatedEnvelopeBytes(t, good, undecodable, version)
+}
+
+// testGatedEnvelopeBytes checks that, at the given executor version, CheckTx
+// and block delivery give the good envelope the result they give the
+// undecodable bytes.
+func testGatedEnvelopeBytes(t *testing.T, good, undecodable []byte, version protocol.ExecutorVersion) {
+	require.NoError(t, new(messaging.Envelope).UnmarshalBinary(good))
 	require.Error(t, new(messaging.Envelope).UnmarshalBinary(undecodable))
 
-	x := new(gatedExecutor)
+	x := &gatedExecutor{version: version}
 	app := &Accumulator{logger: log.NewNopLogger(), ready: true}
 	app.Executor = x
 	app.Tracer = otel.Tracer("test")

@@ -155,6 +155,9 @@ func innerKeySig(sig Signature) Signature {
 
 // From Starbase the structural check applies to every signer, including a
 // partition signer, which pays no fee. Before Starbase the result is unchanged.
+// The activated version is 11, the version after Starbase: VNext at
+// d1b91dfc5, where this test was written, and V2Wallops since AIP-058, which
+// moved VNext to 12 (a value d1b91dfc5 cannot decode).
 func TestMLDSA87FeeExemptSignerSize(t *testing.T) {
 	memo := strings.Repeat("m", 1100)
 
@@ -173,7 +176,7 @@ func TestMLDSA87FeeExemptSignerSize(t *testing.T) {
 		sim := mldsa87Sim(t, ExecutorVersionV2Starbase)
 		env := MustBuild(t,
 			build.Transaction().For(DnUrl()).
-				ActivateProtocolVersion(ExecutorVersionVNext).
+				ActivateProtocolVersion(ExecutorVersionV2Wallops).
 				SignWith(DnUrl(), Operators, "1").Version(1).Timestamp(1).Signer(sim.SignWithNode(Directory, 0)).Memo(memo))
 		requireSigRejected(t, sim.Submit(env), "signature size exceeds")
 	})
@@ -182,11 +185,11 @@ func TestMLDSA87FeeExemptSignerSize(t *testing.T) {
 		sim := mldsa87Sim(t, ExecutorVersionV2Starbase)
 		st := sim.SubmitTxnSuccessfully(MustBuild(t,
 			build.Transaction().For(DnUrl()).
-				ActivateProtocolVersion(ExecutorVersionVNext).
+				ActivateProtocolVersion(ExecutorVersionV2Wallops).
 				SignWith(DnUrl(), Operators, "1").Version(1).Timestamp(1).Signer(sim.SignWithNode(Directory, 0)).Memo(memo[:500])))
 		sim.StepUntilN(1000,
 			Txn(st.TxID).Succeeds(),
-			VersionIs(ExecutorVersionVNext))
+			VersionIs(ExecutorVersionV2Wallops))
 	})
 }
 

@@ -231,6 +231,6 @@ func (s mldsa87ExternalSigner) Address() address.Address {
 func (s mldsa87ExternalSigner) Sign(message []byte) ([]byte, error) {
 	_, sk := mldsa87.NewKeyFromSeed((*[mldsa87.SeedSize]byte)(s.seed))
 	sig := make([]byte, mldsa87.SignatureSize)
-	err := mldsa87.SignTo(sk, message, protocol.MLDSA87Context, true, sig)
+	err := mldsa87.SignTo(sk, message, protocol.MLDSA87Context(), true, sig)
 	return sig, err
 }

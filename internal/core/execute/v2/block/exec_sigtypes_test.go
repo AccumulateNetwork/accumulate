@@ -39,5 +39,102 @@ func TestEnvelopeWithMLDSA87RejectedBeforeStarbase(t *testing.T) {
 
 	// From Starbase the check passes the envelope on
 	x.globals.Active.ExecutorVersion = protocol.ExecutorVersionV2Starbase
-	require.NoError(t, x.checkEnvelopeSignatureTypes(env))
+	require.NoError(t, x.checkEnvelopeWireElements(env))
+}
+
+// Before Wallops, Validate and Process reject an envelope that contains an
+// SLHDSAShake256s signature as a whole (AIP-061 section 10).
+func TestEnvelopeWithSLHDSARejectedBeforeWallops(t *testing.T) {
+	x := &Executor{globals: &Globals{}}
+	env := &messaging.Envelope{
+		Transaction: []*protocol.Transaction{{}},
+		Signatures:  []protocol.Signature{&protocol.MLDSA87Signature{}, &protocol.DelegatedSignature{Signature: &protocol.SLHDSAShake256sSignature{}}},
+	}
+
+	for _, v := range []protocol.ExecutorVersion{protocol.ExecutorVersionV2Kourou, protocol.ExecutorVersionV2Starbase} {
+		x.globals.Active.ExecutorVersion = v
+		st, err := x.Validate(env, false)
+		require.Nil(t, st)
+		require.ErrorIs(t, err, errors.BadRequest)
+		require.ErrorContains(t, err, "unsupported signature type")
+
+		st, err = (&Block{Executor: x}).Process(env)
+		require.Nil(t, st)
+		require.ErrorIs(t, err, errors.BadRequest)
+		require.ErrorContains(t, err, "unsupported signature type")
+	}
+
+	// From Wallops the check passes the envelope on
+	x.globals.Active.ExecutorVersion = protocol.ExecutorVersionV2Wallops
+	require.NoError(t, x.checkEnvelopeWireElements(env))
+}
+
+// Before Wallops, Validate and Process reject an envelope that contains a
+// SetSignaturePolicy operation as a whole, as the release before Wallops
+// rejects an envelope it cannot decode. The one exception is a network account
+// update sequenced from the Directory Network while Wallops is pending
+// (AIP-058 sections 3.3 and 8).
+func TestEnvelopeWithSetSignaturePolicyRejectedBeforeWallops(t *testing.T) {
+	op := &protocol.SetSignaturePolicyKeyPageOperation{Accepted: []protocol.SignatureFamily{protocol.SignatureFamilyMLDSA}}
+	user := &messaging.Envelope{
+		Transaction: []*protocol.Transaction{{
+			Header: protocol.TransactionHeader{Principal: protocol.AccountUrl("alice", "book", "1")},
+			Body:   &protocol.UpdateKeyPage{Operation: []protocol.KeyPageOperation{op}},
+		}},
+		Signatures: []protocol.Signature{&protocol.ED25519Signature{}},
+	}
+	update := &messaging.Envelope{Messages: []messaging.Message{&messaging.SyntheticMessage{
+		Message: &messaging.SequencedMessage{
+			Source:      protocol.DnUrl(),
+			Destination: protocol.PartitionUrl("BVN0"),
+			Number:      1,
+			Message: &messaging.NetworkUpdate{Accounts: []*protocol.NetworkAccountUpdate{{
+				Name: protocol.Operators,
+				Body: &protocol.UpdateKeyPage{Operation: []protocol.KeyPageOperation{op}},
+			}}},
+		},
+		Signature: &protocol.ED25519Signature{},
+	}}}
+	version := &messaging.Envelope{
+		Transaction: []*protocol.Transaction{{
+			Header: protocol.TransactionHeader{Principal: protocol.DnUrl()},
+			Body:   &protocol.ActivateProtocolVersion{Version: protocol.ExecutorVersionVNext},
+		}},
+		Signatures: []protocol.Signature{&protocol.ED25519Signature{}},
+	}
+
+	x := &Executor{globals: &Globals{}}
+	for _, v := range []protocol.ExecutorVersion{protocol.ExecutorVersionV2Kourou, protocol.ExecutorVersionV2Starbase} {
+		x.globals.Active.ExecutorVersion = v
+		x.globals.Pending.ExecutorVersion = v
+		for env, text := range map[*messaging.Envelope]string{
+			user:    "unsupported key page operation setSignaturePolicy",
+			update:  "unsupported key page operation setSignaturePolicy",
+			version: "unsupported executor version vnext",
+		} {
+			st, err := x.Validate(env, false)
+			require.Nil(t, st)
+			require.ErrorIs(t, err, errors.BadRequest)
+			require.ErrorContains(t, err, text)
+
+			st, err = (&Block{Executor: x}).Process(env)
+			require.Nil(t, st)
+			require.ErrorIs(t, err, errors.BadRequest)
+			require.ErrorContains(t, err, text)
+		}
+
+		// While Wallops is pending, the network update passes, the others do
+		// not
+		x.globals.Pending.ExecutorVersion = protocol.ExecutorVersionV2Wallops
+		require.NoError(t, x.checkEnvelopeWireElements(update))
+		require.ErrorContains(t, x.checkEnvelopeWireElements(user), "unsupported key page operation")
+		require.ErrorContains(t, x.checkEnvelopeWireElements(version), "unsupported executor version")
+	}
+
+	// From Wallops the check passes every envelope on
+	x.globals.Active.ExecutorVersion = protocol.ExecutorVersionV2Wallops
+	x.globals.Pending.ExecutorVersion = protocol.ExecutorVersionV2Wallops
+	for _, env := range []*messaging.Envelope{user, update, version} {
+		require.NoError(t, x.checkEnvelopeWireElements(env))
+	}
 }

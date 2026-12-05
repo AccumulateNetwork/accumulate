@@ -93,7 +93,7 @@ func (t *TransactionContext) processTransaction(batch *database.Batch) (*protoco
 	}
 
 	r2 := x.BlockTimers.Start(executor.Type())
-	result, err := executor.Execute(st, &chain.Delivery{Transaction: delivery.Transaction})
+	result, err := executor.Execute(st, &chain.Delivery{Transaction: delivery.Transaction, Internal: delivery.Internal})
 	x.BlockTimers.Stop(r2)
 	if err != nil {
 		err = errors.UnknownError.Wrap(err)
@@ -164,6 +164,21 @@ func (t *TransactionContext) userTransactionIsReady(batch *database.Batch, deliv
 				continue // Names no one (#4646)
 			}
 			err = t.checkAuth(batch, delivery.Transaction, auth, notReady)
+			if err != nil {
+				return false, err
+			}
+		}
+	}
+
+	// A transaction whose principal is a book with a signature policy, or a
+	// page of one, requires the book's own vote (AIP-058 section 7.3)
+	if t.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() && principal != nil {
+		book, err := chain.LoadPolicyBookOf(batch, principal)
+		if err != nil {
+			return false, errors.UnknownError.Wrap(err)
+		}
+		if book != nil {
+			err = t.checkAuth(batch, delivery.Transaction, book.Url, notReady)
 			if err != nil {
 				return false, err
 			}
@@ -285,12 +300,12 @@ func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, 
 	}
 
 	for _, signer := range authority.GetSigners() {
-		ok, vote, err := m.SignerWillVote(batch, block, transaction, signer)
+		vote, err := m.signerWillVote(batch, transaction, signer)
 		if err != nil {
 			return nil, errors.UnknownError.Wrap(err)
 		}
-		if ok {
-			return &chain.AuthVote{Source: signer, Vote: vote}, nil
+		if vote != nil {
+			return vote, nil
 		}
 	}
 
@@ -299,13 +314,36 @@ func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, 
 
 // SignerWillVote checks if the signer is ready to vote. MUST NOT MODIFY STATE.
 func (m *MessageContext) SignerWillVote(batch *database.Batch, block uint64, transaction *protocol.Transaction, signerUrl *url.URL) (bool, protocol.VoteType, error) {
+	vote, err := m.signerWillVote(batch, transaction, signerUrl)
+	if err != nil || vote == nil {
+		return false, 0, err
+	}
+	return true, vote.Vote, nil
+}
+
+// signerWillVote returns the signer's vote, or nil if the signer is not ready
+// to vote. MUST NOT MODIFY STATE.
+func (m *MessageContext) signerWillVote(batch *database.Batch, transaction *protocol.Transaction, signerUrl *url.URL) (*chain.AuthVote, error) {
 	// Load the signer
 	var signer protocol.Signer
 	err := batch.Account(signerUrl).Main().GetAs(&signer)
 	if err != nil {
-		return false, 0, errors.UnknownError.WithFormat("load signer %v: %w", signerUrl, err)
+		return nil, errors.UnknownError.WithFormat("load signer %v: %w", signerUrl, err)
 	}
 
+	if m.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
+		vote, err := m.signerVoteWithFamilies(batch, transaction, signer)
+		return vote, errors.UnknownError.Wrap(err)
+	}
+
+	ok, vote, err := m.signerVoteV1(batch, transaction, signerUrl, signer)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &chain.AuthVote{Source: signerUrl, Vote: vote}, nil
+}
+
+func (m *MessageContext) signerVoteV1(batch *database.Batch, transaction *protocol.Transaction, signerUrl *url.URL, signer protocol.Signer) (bool, protocol.VoteType, error) {
 	// Get thresholds
 	var tReject, tResponse uint64
 	tAccept := signer.GetSignatureThreshold()

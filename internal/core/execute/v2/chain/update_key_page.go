@@ -98,11 +98,18 @@ func (x UpdateKeyPage) check(st *StateManager, tx *Delivery) (*protocol.UpdateKe
 		return nil, fmt.Errorf("invalid principal: page url is invalid: %s", tx.Transaction.Header.Principal)
 	}
 
+	var policyOps int
 	for _, op := range body.Operation {
+		if _, ok := op.(*protocol.SetSignaturePolicyKeyPageOperation); ok {
+			policyOps++
+		}
 		err := x.checkOperation(st, tx, op)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if policyOps > 1 {
+		return nil, errors.BadRequest.WithFormat("an %v cannot contain more than one %v operation", protocol.TransactionTypeUpdateKeyPage, protocol.KeyPageOperationTypeSetSignaturePolicy)
 	}
 
 	return body, nil
@@ -129,7 +136,17 @@ func (x UpdateKeyPage) Execute(st *StateManager, tx *Delivery) (protocol.Transac
 		return nil, fmt.Errorf("UpdateKeyPage cannot be used to modify the validator key book")
 	}
 
+	var bookChanged bool
 	for _, op := range body.Operation {
+		if op, ok := op.(*protocol.SetSignaturePolicyKeyPageOperation); ok {
+			err = x.setSignaturePolicy(st, tx, book, op)
+			if err != nil {
+				return nil, err
+			}
+			bookChanged = true
+			continue
+		}
+
 		err = x.executeOperation(page, book, op)
 		if err != nil {
 			return nil, err
@@ -144,6 +161,13 @@ func (x UpdateKeyPage) Execute(st *StateManager, tx *Delivery) (protocol.Transac
 	err = st.Update(page)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update %v: %v", page.GetUrl(), err)
+	}
+
+	if bookChanged {
+		err = st.Update(book)
+		if err != nil {
+			return nil, fmt.Errorf("failed to update %v: %v", book.GetUrl(), err)
+		}
 	}
 
 	return nil, nil
@@ -192,6 +216,9 @@ func (UpdateKeyPage) checkOperation(st *StateManager, tx *Delivery, op protocol.
 			return errors.BadRequest.With("cannot require 0 signatures on a key page")
 		}
 		return nil
+
+	case *protocol.SetSignaturePolicyKeyPageOperation:
+		return checkSetSignaturePolicy(st, tx, op)
 
 	case *protocol.UpdateAllowedKeyPageOperation:
 		for _, txn := range op.Allow {
@@ -313,6 +340,106 @@ func (UpdateKeyPage) executeOperation(page *protocol.KeyPage, book *protocol.Key
 	default:
 		return errors.InternalError.WithFormat("invalid operation: %v", op.Type())
 	}
+}
+
+// checkSetSignaturePolicy checks the rules of AIP-058 section 3.3 that do not
+// depend on the book's vote: rules 1, 3 and 5, and rule 4 for a transaction
+// submitted to the partition. A network account update is applied whatever the
+// executor version.
+func checkSetSignaturePolicy(st *StateManager, tx *Delivery, op *protocol.SetSignaturePolicyKeyPageOperation) error {
+	submitted := !tx.WasProducedInternally()
+	if submitted && !st.Globals.ExecutorVersion.V2WallopsEnabled() {
+		return errors.BadRequest.WithFormat("invalid operation: %v", op.Type())
+	}
+
+	// Rule 1: the principal is page 1
+	_, pageIndex, ok := protocol.ParseKeyPageUrl(tx.Transaction.Header.Principal)
+	if !ok || pageIndex != 1 {
+		return errors.BadRequest.WithFormat("%v can only be applied by page 1 of a book", op.Type())
+	}
+
+	// Rule 3: canonical sets
+	if err := protocol.CheckSignatureFamilySet(op.Accepted); err != nil {
+		return errors.BadRequest.WithFormat("invalid accepted families: %w", err)
+	}
+	if err := protocol.CheckSignatureFamilySet(op.Required); err != nil {
+		return errors.BadRequest.WithFormat("invalid required families: %w", err)
+	}
+
+	// Rule 4: every family is enabled
+	if submitted {
+		for _, f := range protocol.SignatureFamilySetUnion(op.Accepted, op.Required) {
+			if !SignatureFamilyIsEnabled(f, st.Globals.ExecutorVersion) {
+				return errors.BadRequest.WithFormat("signature family %v is not enabled", f)
+			}
+		}
+	}
+
+	// Rule 5: the required families are accepted
+	if len(op.Accepted) > 0 && !protocol.SignatureFamilySetIsSubset(op.Required, op.Accepted) {
+		return errors.BadRequest.WithFormat("the required families %v are not a subset of the accepted families %v", op.Required, op.Accepted)
+	}
+	return nil
+}
+
+// setSignaturePolicy replaces the book's signature family sets. For a
+// transaction submitted to the partition it first checks rules 2 and 6 of
+// AIP-058 section 3.3 against the book's recorded vote.
+func (UpdateKeyPage) setSignaturePolicy(st *StateManager, tx *Delivery, book *protocol.KeyBook, op *protocol.SetSignaturePolicyKeyPageOperation) error {
+	if !tx.WasProducedInternally() {
+		// Rule 2: the book's own Accept vote
+		vote, err := loadBookVote(st, tx.Transaction, book)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+		if vote == nil || vote.Vote != protocol.VoteTypeAccept {
+			return errors.Unauthorized.WithFormat("%v requires the accept vote of %v", op.Type(), book.Url)
+		}
+
+		// Rule 6: the families of the vote, restricted to the new accepted
+		// set, are not empty and cover the new required set
+		families := protocol.SignatureFamilySetUnion(vote.Families)
+		if len(op.Accepted) > 0 {
+			families = protocol.SignatureFamilySetIntersect(families, op.Accepted)
+		}
+		if len(families) == 0 {
+			return errors.Unauthorized.WithFormat("the vote of %v has no family in the new accepted families %v", book.Url, op.Accepted)
+		}
+		if !protocol.SignatureFamilySetIsSubset(op.Required, families) {
+			return errors.Unauthorized.WithFormat("the families %v of the vote of %v do not cover the new required families %v", families, book.Url, op.Required)
+		}
+	}
+
+	book.AcceptedFamilies = protocol.SignatureFamilySetUnion(op.Accepted)
+	book.RequiredFamilies = protocol.SignatureFamilySetUnion(op.Required)
+	return nil
+}
+
+// loadBookVote loads the vote recorded for the book on the transaction, or
+// returns nil if there is none.
+func loadBookVote(st *StateManager, txn *protocol.Transaction, book *protocol.KeyBook) (*protocol.AuthoritySignature, error) {
+	entry, err := st.batch.
+		Account(txn.Header.Principal).
+		Transaction(txn.ID().Hash()).
+		Votes().Find(&database.VoteEntry{Authority: book.Url})
+	switch {
+	case err == nil:
+		// Ok
+	case errors.Is(err, errors.NotFound):
+		return nil, nil
+	default:
+		return nil, errors.UnknownError.WithFormat("load vote entry: %w", err)
+	}
+
+	sig, err := st.AuthDelegate.GetSignatureAs(st.batch, entry.Hash)
+	if err != nil {
+		return nil, errors.UnknownError.WithFormat("load vote: %w", err)
+	}
+	vote, ok := sig.(*protocol.AuthoritySignature)
+	if !ok {
+		return nil, errors.InternalError.WithFormat("invalid vote: expected %v, got %v", protocol.SignatureTypeAuthority, sig.Type())
+	}
+	return vote, nil
 }
 
 func didUpdateKeyPage(page *protocol.KeyPage) {

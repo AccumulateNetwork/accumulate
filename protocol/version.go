@@ -11,7 +11,7 @@ type ExecutorVersion uint64
 
 // ExecutorVersionLatest is the latest version of the executor.
 // ExecutorVersionLatest is intended primarily for testing.
-const ExecutorVersionLatest = ExecutorVersionV2Starbase
+const ExecutorVersionLatest = ExecutorVersionV2Wallops
 
 func init() {
 	// Verify that ExecutorVersionLatest has been updated, so that tests can
@@ -77,4 +77,10 @@ func (v ExecutorVersion) V2KourouEnabled() bool {
 // (AIP-057).
 func (v ExecutorVersion) V2StarbaseEnabled() bool {
 	return v >= ExecutorVersionV2Starbase
+}
+
+// V2WallopsEnabled checks if the version is at least V2 Wallops. Wallops
+// enables signature-type policies on key books (AIP-058).
+func (v ExecutorVersion) V2WallopsEnabled() bool {
+	return v >= ExecutorVersionV2Wallops
 }

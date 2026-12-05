@@ -90,6 +90,20 @@ KeyBook:
       marshal-as: reference
     - name: PageCount
       type: uvarint
+    - name: AcceptedFamilies
+      description: are the signature families that may be counted for any page of the book (AIP-058)
+      type: SignatureFamily
+      marshal-as: enum
+      repeatable: true
+      optional: true
+      trailing: true
+    - name: RequiredFamilies
+      description: are the signature families that must each be present among the signatures counted for a vote (AIP-058)
+      type: SignatureFamily
+      marshal-as: enum
+      repeatable: true
+      optional: true
+      trailing: true
 
 KeyPage:
   union: { type: account }

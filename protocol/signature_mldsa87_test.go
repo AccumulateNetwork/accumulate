@@ -86,16 +86,16 @@ func TestMLDSA87Signature(t *testing.T) {
 		txHash := txn.GetHash()
 		M := sha256.Sum256(append(append([]byte{}, mdHash...), txHash...))
 		require.True(t, mldsa87.Verify(publicKey(t, sig.PublicKey), M[:], []byte("accumulate/sig/v1"), sig.Signature))
-		require.Equal(t, []byte("accumulate/sig/v1"), MLDSA87Context)
-		require.Equal(t, "616363756d756c6174652f7369672f7631", hex.EncodeToString(MLDSA87Context))
+		require.Equal(t, []byte("accumulate/sig/v1"), MLDSA87Context())
+		require.Equal(t, "616363756d756c6174652f7369672f7631", hex.EncodeToString(MLDSA87Context()))
 
 		// Signatures that must not verify as an MLDSA87 signature of M
 		cases := map[string]struct{ msg, ctx []byte }{
 			"Empty context":       {M[:], nil},
 			"Context v2":          {M[:], []byte("accumulate/sig/v2")},
-			"No outer SHA-256":    {append(append([]byte{}, mdHash...), txHash...), MLDSA87Context},
-			"Prefixed message":    {append(append([]byte{0x00, 0x11}, MLDSA87Context...), M[:]...), MLDSA87Context},
-			"HashML-DSA-style PH": {hashMLDSARepresentative(t, M[:]), MLDSA87Context},
+			"No outer SHA-256":    {append(append([]byte{}, mdHash...), txHash...), MLDSA87Context()},
+			"Prefixed message":    {append(append([]byte{0x00, 0x11}, MLDSA87Context()...), M[:]...), MLDSA87Context()},
+			"HashML-DSA-style PH": {hashMLDSARepresentative(t, M[:]), MLDSA87Context()},
 		}
 		for name, c := range cases {
 			t.Run(name, func(t *testing.T) {
@@ -521,6 +521,8 @@ func sizedSignature(t testing.TB, typ SignatureType, layers, v int) Signature {
 		switch typ {
 		case SignatureTypeMLDSA87:
 			sig = &MLDSA87Signature{PublicKey: make([]byte, MLDSA87PublicKeySize), Signature: make([]byte, MLDSA87SignatureSize), Signer: signer, SignerVersion: 1, Timestamp: 1, Memo: m, Data: d}
+		case SignatureTypeSLHDSAShake256s:
+			sig = &SLHDSAShake256sSignature{PublicKey: make([]byte, SLHDSAShake256sPublicKeySize), Signature: make([]byte, SLHDSAShake256sSignatureSize), Signer: signer, SignerVersion: 1, Timestamp: 1, Memo: m, Data: d}
 		case SignatureTypeED25519:
 			sig = &ED25519Signature{PublicKey: make([]byte, 32), Signature: make([]byte, 64), Signer: signer, SignerVersion: 1, Timestamp: 1, Memo: m, Data: d}
 		case SignatureTypeLegacyED25519:

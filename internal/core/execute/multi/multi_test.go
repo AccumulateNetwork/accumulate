@@ -268,6 +268,17 @@ func TestVersionSwitch(t *testing.T) {
 		Txn(st.TxID).Succeeds(),
 		VersionIs(ExecutorVersionV2Starbase))
 
+	// Update to v2 wallops
+	fmt.Println("Switching to v2 wallops")
+	st = sim.SubmitTxnSuccessfully(MustBuild(t,
+		build.Transaction().For(DnUrl()).
+			ActivateProtocolVersion(ExecutorVersionV2Wallops).
+			SignWith(DnUrl(), Operators, "1").Version(1).Timestamp(&timestamp).Signer(sim.SignWithNode(Directory, 0))))
+
+	sim.StepUntilN(versionSwitchSteps,
+		Txn(st.TxID).Succeeds(),
+		VersionIs(ExecutorVersionV2Wallops))
+
 	if GetAccount[*SystemLedger](t, sim.Database(Directory), DnUrl().JoinPath(Ledger)).ExecutorVersion != ExecutorVersionLatest {
 		c := color.New(color.BgRed, color.FgWhite, color.Bold)
 		t.Fatal(c.Sprint("!!! THIS TEST NEEDS TO BE UPDATED !!!") + `

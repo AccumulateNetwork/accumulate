@@ -196,6 +196,21 @@ func convert(types, refTypes typegen.Types, pkgName, subPkgName string) (*Types,
 		}
 	}
 
+	// Trailing fields must follow every other binary field
+	for _, typ := range ttypes.Types {
+		var trailing string
+		for _, field := range typ.Fields {
+			switch {
+			case !field.IsMarshalled() || !field.IsBinary():
+				// Skip
+			case field.Trailing:
+				trailing = field.Name
+			case trailing != "":
+				return nil, fmt.Errorf("%s: field %s follows trailing field %s", typ.Name, field.Name, trailing)
+			}
+		}
+	}
+
 	// Slice out reference types
 	ttypes.Types = ttypes.Types[:len(types)]
 	return ttypes, nil
@@ -254,6 +269,16 @@ type Field struct {
 func (f *Field) TypeParam() *typegen.TypeParam {
 	p, _ := f.ParentType.ResolveTypeParam(&f.Field)
 	return p
+}
+
+// HasTrailingFields returns true if any binary field of the type is trailing.
+func (t *Type) HasTrailingFields() bool {
+	for _, f := range t.Fields {
+		if f.Trailing && f.IsMarshalled() && f.IsBinary() {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Type) IsAccount() bool    { return t.Union.Type == "account" }

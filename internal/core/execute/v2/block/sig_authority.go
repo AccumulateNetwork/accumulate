@@ -8,6 +8,7 @@ package block
 
 import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/internal"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
@@ -165,6 +166,14 @@ func (x AuthoritySignature) processDelegated(batch *database.Batch, ctx *Signatu
 		return errors.UnknownError.Wrap(err)
 	}
 
+	// Check the vote's families against the delegator's book
+	if ctx.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
+		err = x.checkDelegatedFamilies(batch, signer, sig)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+	}
+
 	// Add the signature to the transaction's signature set and chain
 	entry := &database.SignatureSetEntry{
 		KeyIndex: uint64(keyIndex),
@@ -186,4 +195,29 @@ func (x AuthoritySignature) processDelegated(batch *database.Batch, ctx *Signatu
 		Authority: signer.GetAuthority(),
 		Delegator: sig.Delegator[1:],
 	})
+}
+
+// checkDelegatedFamilies refuses a delegated vote unless its families are not
+// empty and are a subset of the accepted families of the delegating page's
+// book, when that set is not empty (AIP-058 section 6.2).
+func (AuthoritySignature) checkDelegatedFamilies(batch *database.Batch, delegator protocol.Signer, sig *protocol.AuthoritySignature) error {
+	book, err := chain.LoadSignerBook(batch, delegator)
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+	if book == nil || len(book.AcceptedFamilies) == 0 {
+		return nil
+	}
+
+	if len(sig.Families) == 0 {
+		return errors.Unauthorized.WithFormat("%v refuses the vote of %v: the vote has no signature families and %v accepts only %v",
+			delegator.GetUrl(), sig.Authority, book.Url, book.AcceptedFamilies)
+	}
+	for _, f := range sig.Families {
+		if !f.IsDefined() || !protocol.SignatureFamilySetContains(book.AcceptedFamilies, f) {
+			return errors.Unauthorized.WithFormat("%v refuses the vote of %v: %v does not accept family %v",
+				delegator.GetUrl(), sig.Authority, book.Url, f)
+		}
+	}
+	return nil
 }

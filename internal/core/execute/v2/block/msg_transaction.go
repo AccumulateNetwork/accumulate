@@ -71,6 +71,12 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 		return nil, errors.UnknownError.Wrap(err)
 	}
 
+	// An UpdateKey on a page of a book with a signature policy is rejected
+	err = chain.CheckUpdateKeyPolicy(batch, ctx.GetActiveGlobals().ExecutorVersion, txn.Transaction)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	// Run stateless validation checks
 	exec, ok := ctx.Executor.executors[txn.Transaction.Body.Type()]
 	if !ok {

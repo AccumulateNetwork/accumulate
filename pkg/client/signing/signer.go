@@ -69,6 +69,14 @@ func (k PrivateKey) SetPublicKey(sig protocol.Signature) error {
 		}
 		sig.PublicKey = pubKey
 
+	case *protocol.SLHDSAShake256sSignature:
+		// k is the 128-byte SLH-DSA-SHAKE-256s private key
+		pubKey, err := protocol.SLHDSAShake256sPublicKey(k)
+		if err != nil {
+			return err
+		}
+		sig.PublicKey = pubKey
+
 	default:
 		return fmt.Errorf("cannot set the public key on a %T", sig)
 	}
@@ -104,6 +112,9 @@ func (k PrivateKey) Sign(sig protocol.Signature, sigMdHash, message []byte) erro
 
 	case *protocol.MLDSA87Signature:
 		return protocol.SignMLDSA87(sig, k, sigMdHash, message)
+
+	case *protocol.SLHDSAShake256sSignature:
+		return protocol.SignSLHDSAShake256s(sig, k, sigMdHash, message)
 
 	default:
 		return fmt.Errorf("cannot sign %T with a key", sig)

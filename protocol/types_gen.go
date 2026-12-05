@@ -152,6 +152,8 @@ type AuthoritySignature struct {
 	Cause     *url.TxID  `json:"cause,omitempty" form:"cause" query:"cause" validate:"required"`
 	Delegator []*url.URL `json:"delegator,omitempty" form:"delegator" query:"delegator" validate:"required"`
 	Memo      string     `json:"memo,omitempty" form:"memo" query:"memo"`
+	// Families are the signature families of the signatures and votes that produced this vote (AIP-058).
+	Families  []SignatureFamily `json:"families,omitempty" form:"families" query:"families"`
 	extraData []byte
 }
 
@@ -486,7 +488,11 @@ type KeyBook struct {
 	BookType  BookType `json:"bookType,omitempty" form:"bookType" query:"bookType" validate:"required"`
 	AccountAuth
 	PageCount uint64 `json:"pageCount,omitempty" form:"pageCount" query:"pageCount" validate:"required"`
-	extraData []byte
+	// AcceptedFamilies are the signature families that may be counted for any page of the book (AIP-058).
+	AcceptedFamilies []SignatureFamily `json:"acceptedFamilies,omitempty" form:"acceptedFamilies" query:"acceptedFamilies"`
+	// RequiredFamilies are the signature families that must each be present among the signatures counted for a vote (AIP-058).
+	RequiredFamilies []SignatureFamily `json:"requiredFamilies,omitempty" form:"requiredFamilies" query:"requiredFamilies"`
+	extraData        []byte
 }
 
 // KeyBookProof proves the existence of a KeyBook on a remote partition.
@@ -863,6 +869,20 @@ type RsaSha256Signature struct {
 	extraData       []byte
 }
 
+type SLHDSAShake256sSignature struct {
+	fieldsSet       []bool
+	PublicKey       []byte   `json:"publicKey,omitempty" form:"publicKey" query:"publicKey" validate:"required"`
+	Signature       []byte   `json:"signature,omitempty" form:"signature" query:"signature" validate:"required"`
+	Signer          *url.URL `json:"signer,omitempty" form:"signer" query:"signer" validate:"required"`
+	SignerVersion   uint64   `json:"signerVersion,omitempty" form:"signerVersion" query:"signerVersion" validate:"required"`
+	Timestamp       uint64   `json:"timestamp,omitempty" form:"timestamp" query:"timestamp"`
+	Vote            VoteType `json:"vote,omitempty" form:"vote" query:"vote"`
+	TransactionHash [32]byte `json:"transactionHash,omitempty" form:"transactionHash" query:"transactionHash"`
+	Memo            string   `json:"memo,omitempty" form:"memo" query:"memo"`
+	Data            []byte   `json:"data,omitempty" form:"data" query:"data"`
+	extraData       []byte
+}
+
 type SendTokens struct {
 	fieldsSet []bool
 	Hash      [32]byte          `json:"hash,omitempty" form:"hash" query:"hash"`
@@ -890,6 +910,15 @@ type SetRejectThresholdKeyPageOperation struct {
 type SetResponseThresholdKeyPageOperation struct {
 	fieldsSet []bool
 	Threshold uint64 `json:"threshold,omitempty" form:"threshold" query:"threshold" validate:"required"`
+	extraData []byte
+}
+
+type SetSignaturePolicyKeyPageOperation struct {
+	fieldsSet []bool
+	// Accepted replaces the book's accepted signature families.
+	Accepted []SignatureFamily `json:"accepted,omitempty" form:"accepted" query:"accepted"`
+	// Required replaces the book's required signature families.
+	Required  []SignatureFamily `json:"required,omitempty" form:"required" query:"required"`
 	extraData []byte
 }
 
@@ -1369,6 +1398,8 @@ func (*RemoveKeyOperation) Type() KeyPageOperationType { return KeyPageOperation
 
 func (*RsaSha256Signature) Type() SignatureType { return SignatureTypeRsaSha256 }
 
+func (*SLHDSAShake256sSignature) Type() SignatureType { return SignatureTypeSLHDSAShake256s }
+
 func (*SendTokens) Type() TransactionType { return TransactionTypeSendTokens }
 
 func (*SetLiteAccountDelegate) Type() TransactionType { return TransactionTypeSetLiteAccountDelegate }
@@ -1379,6 +1410,10 @@ func (*SetRejectThresholdKeyPageOperation) Type() KeyPageOperationType {
 
 func (*SetResponseThresholdKeyPageOperation) Type() KeyPageOperationType {
 	return KeyPageOperationTypeSetResponseThreshold
+}
+
+func (*SetSignaturePolicyKeyPageOperation) Type() KeyPageOperationType {
+	return KeyPageOperationTypeSetSignaturePolicy
 }
 
 func (*SetThresholdKeyPageOperation) Type() KeyPageOperationType {
@@ -1723,6 +1758,11 @@ func (v *AuthoritySignature) Copy() *AuthoritySignature {
 		}
 	}
 	u.Memo = v.Memo
+	u.Families = make([]SignatureFamily, len(v.Families))
+	for i, v := range v.Families {
+		v := v
+		u.Families[i] = v
+	}
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2452,6 +2492,16 @@ func (v *KeyBook) Copy() *KeyBook {
 	u.BookType = v.BookType
 	u.AccountAuth = *v.AccountAuth.Copy()
 	u.PageCount = v.PageCount
+	u.AcceptedFamilies = make([]SignatureFamily, len(v.AcceptedFamilies))
+	for i, v := range v.AcceptedFamilies {
+		v := v
+		u.AcceptedFamilies[i] = v
+	}
+	u.RequiredFamilies = make([]SignatureFamily, len(v.RequiredFamilies))
+	for i, v := range v.RequiredFamilies {
+		v := v
+		u.RequiredFamilies[i] = v
+	}
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -3187,6 +3237,30 @@ func (v *RsaSha256Signature) Copy() *RsaSha256Signature {
 
 func (v *RsaSha256Signature) CopyAsInterface() interface{} { return v.Copy() }
 
+func (v *SLHDSAShake256sSignature) Copy() *SLHDSAShake256sSignature {
+	u := new(SLHDSAShake256sSignature)
+
+	u.PublicKey = encoding.BytesCopy(v.PublicKey)
+	u.Signature = encoding.BytesCopy(v.Signature)
+	if v.Signer != nil {
+		u.Signer = v.Signer
+	}
+	u.SignerVersion = v.SignerVersion
+	u.Timestamp = v.Timestamp
+	u.Vote = v.Vote
+	u.TransactionHash = v.TransactionHash
+	u.Memo = v.Memo
+	u.Data = encoding.BytesCopy(v.Data)
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *SLHDSAShake256sSignature) CopyAsInterface() interface{} { return v.Copy() }
+
 func (v *SendTokens) Copy() *SendTokens {
 	u := new(SendTokens)
 
@@ -3255,6 +3329,29 @@ func (v *SetResponseThresholdKeyPageOperation) Copy() *SetResponseThresholdKeyPa
 }
 
 func (v *SetResponseThresholdKeyPageOperation) CopyAsInterface() interface{} { return v.Copy() }
+
+func (v *SetSignaturePolicyKeyPageOperation) Copy() *SetSignaturePolicyKeyPageOperation {
+	u := new(SetSignaturePolicyKeyPageOperation)
+
+	u.Accepted = make([]SignatureFamily, len(v.Accepted))
+	for i, v := range v.Accepted {
+		v := v
+		u.Accepted[i] = v
+	}
+	u.Required = make([]SignatureFamily, len(v.Required))
+	for i, v := range v.Required {
+		v := v
+		u.Required[i] = v
+	}
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) CopyAsInterface() interface{} { return v.Copy() }
 
 func (v *SetThresholdKeyPageOperation) Copy() *SetThresholdKeyPageOperation {
 	u := new(SetThresholdKeyPageOperation)
@@ -4340,6 +4437,14 @@ func (v *AuthoritySignature) Equal(u *AuthoritySignature) bool {
 	if !(v.Memo == u.Memo) {
 		return false
 	}
+	if len(v.Families) != len(u.Families) {
+		return false
+	}
+	for i := range v.Families {
+		if !(v.Families[i] == u.Families[i]) {
+			return false
+		}
+	}
 
 	return true
 }
@@ -5087,6 +5192,22 @@ func (v *KeyBook) Equal(u *KeyBook) bool {
 	}
 	if !(v.PageCount == u.PageCount) {
 		return false
+	}
+	if len(v.AcceptedFamilies) != len(u.AcceptedFamilies) {
+		return false
+	}
+	for i := range v.AcceptedFamilies {
+		if !(v.AcceptedFamilies[i] == u.AcceptedFamilies[i]) {
+			return false
+		}
+	}
+	if len(v.RequiredFamilies) != len(u.RequiredFamilies) {
+		return false
+	}
+	for i := range v.RequiredFamilies {
+		if !(v.RequiredFamilies[i] == u.RequiredFamilies[i]) {
+			return false
+		}
 	}
 
 	return true
@@ -5871,6 +5992,43 @@ func (v *RsaSha256Signature) Equal(u *RsaSha256Signature) bool {
 	return true
 }
 
+func (v *SLHDSAShake256sSignature) Equal(u *SLHDSAShake256sSignature) bool {
+	if !(bytes.Equal(v.PublicKey, u.PublicKey)) {
+		return false
+	}
+	if !(bytes.Equal(v.Signature, u.Signature)) {
+		return false
+	}
+	switch {
+	case v.Signer == u.Signer:
+		// equal
+	case v.Signer == nil || u.Signer == nil:
+		return false
+	case !((v.Signer).Equal(u.Signer)):
+		return false
+	}
+	if !(v.SignerVersion == u.SignerVersion) {
+		return false
+	}
+	if !(v.Timestamp == u.Timestamp) {
+		return false
+	}
+	if !(v.Vote == u.Vote) {
+		return false
+	}
+	if !(v.TransactionHash == u.TransactionHash) {
+		return false
+	}
+	if !(v.Memo == u.Memo) {
+		return false
+	}
+	if !(bytes.Equal(v.Data, u.Data)) {
+		return false
+	}
+
+	return true
+}
+
 func (v *SendTokens) Equal(u *SendTokens) bool {
 	if !(v.Hash == u.Hash) {
 		return false
@@ -5922,6 +6080,27 @@ func (v *SetRejectThresholdKeyPageOperation) Equal(u *SetRejectThresholdKeyPageO
 func (v *SetResponseThresholdKeyPageOperation) Equal(u *SetResponseThresholdKeyPageOperation) bool {
 	if !(v.Threshold == u.Threshold) {
 		return false
+	}
+
+	return true
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) Equal(u *SetSignaturePolicyKeyPageOperation) bool {
+	if len(v.Accepted) != len(u.Accepted) {
+		return false
+	}
+	for i := range v.Accepted {
+		if !(v.Accepted[i] == u.Accepted[i]) {
+			return false
+		}
+	}
+	if len(v.Required) != len(u.Required) {
+		return false
+	}
+	for i := range v.Required {
+		if !(v.Required[i] == u.Required[i]) {
+			return false
+		}
 	}
 
 	return true
@@ -7661,6 +7840,7 @@ var fieldNames_AuthoritySignature = []string{
 	6: "Cause",
 	7: "Delegator",
 	8: "Memo",
+	9: "Families",
 }
 
 func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
@@ -7696,6 +7876,11 @@ func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
 	}
 	if !(len(v.Memo) == 0) {
 		writer.WriteString(8, v.Memo)
+	}
+	if !(len(v.Families) == 0) {
+		for _, v := range v.Families {
+			writer.WriteEnum(9, v)
+		}
 	}
 
 	_, _, err := writer.Reset(fieldNames_AuthoritySignature)
@@ -10126,6 +10311,8 @@ var fieldNames_KeyBook = []string{
 	3: "BookType",
 	4: "AccountAuth",
 	5: "PageCount",
+	6: "AcceptedFamilies",
+	7: "RequiredFamilies",
 }
 
 func (v *KeyBook) MarshalBinary() ([]byte, error) {
@@ -10148,6 +10335,16 @@ func (v *KeyBook) MarshalBinary() ([]byte, error) {
 	writer.WriteValue(4, v.AccountAuth.MarshalBinary)
 	if !(v.PageCount == 0) {
 		writer.WriteUint(5, v.PageCount)
+	}
+	if !(len(v.AcceptedFamilies) == 0) {
+		for _, v := range v.AcceptedFamilies {
+			writer.WriteEnum(6, v)
+		}
+	}
+	if !(len(v.RequiredFamilies) == 0) {
+		for _, v := range v.RequiredFamilies {
+			writer.WriteEnum(7, v)
+		}
 	}
 
 	_, _, err := writer.Reset(fieldNames_KeyBook)
@@ -12872,6 +13069,107 @@ func (v *RsaSha256Signature) IsValid() error {
 	}
 }
 
+var fieldNames_SLHDSAShake256sSignature = []string{
+	1:  "Type",
+	2:  "PublicKey",
+	3:  "Signature",
+	4:  "Signer",
+	5:  "SignerVersion",
+	6:  "Timestamp",
+	7:  "Vote",
+	8:  "TransactionHash",
+	9:  "Memo",
+	10: "Data",
+}
+
+func (v *SLHDSAShake256sSignature) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	writer.WriteEnum(1, v.Type())
+	if !(len(v.PublicKey) == 0) {
+		writer.WriteBytes(2, v.PublicKey)
+	}
+	if !(len(v.Signature) == 0) {
+		writer.WriteBytes(3, v.Signature)
+	}
+	if !(v.Signer == nil) {
+		writer.WriteUrl(4, v.Signer)
+	}
+	if !(v.SignerVersion == 0) {
+		writer.WriteUint(5, v.SignerVersion)
+	}
+	if !(v.Timestamp == 0) {
+		writer.WriteUint(6, v.Timestamp)
+	}
+	if !(v.Vote == 0) {
+		writer.WriteEnum(7, v.Vote)
+	}
+	if !(v.TransactionHash == ([32]byte{})) {
+		writer.WriteHash(8, &v.TransactionHash)
+	}
+	if !(len(v.Memo) == 0) {
+		writer.WriteString(9, v.Memo)
+	}
+	if !(len(v.Data) == 0) {
+		writer.WriteBytes(10, v.Data)
+	}
+
+	_, _, err := writer.Reset(fieldNames_SLHDSAShake256sSignature)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *SLHDSAShake256sSignature) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field Type is missing")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field PublicKey is missing")
+	} else if len(v.PublicKey) == 0 {
+		errs = append(errs, "field PublicKey is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field Signature is missing")
+	} else if len(v.Signature) == 0 {
+		errs = append(errs, "field Signature is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field Signer is missing")
+	} else if v.Signer == nil {
+		errs = append(errs, "field Signer is not set")
+	}
+	if len(v.fieldsSet) > 4 && !v.fieldsSet[4] {
+		errs = append(errs, "field SignerVersion is missing")
+	} else if v.SignerVersion == 0 {
+		errs = append(errs, "field SignerVersion is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
 var fieldNames_SendTokens = []string{
 	1: "Type",
 	2: "Hash",
@@ -13085,6 +13383,63 @@ func (v *SetResponseThresholdKeyPageOperation) IsValid() error {
 		errs = append(errs, "field Threshold is missing")
 	} else if v.Threshold == 0 {
 		errs = append(errs, "field Threshold is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
+var fieldNames_SetSignaturePolicyKeyPageOperation = []string{
+	1: "Type",
+	2: "Accepted",
+	3: "Required",
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	writer.WriteEnum(1, v.Type())
+	if !(len(v.Accepted) == 0) {
+		for _, v := range v.Accepted {
+			writer.WriteEnum(2, v)
+		}
+	}
+	if !(len(v.Required) == 0) {
+		for _, v := range v.Required {
+			writer.WriteEnum(3, v)
+		}
+	}
+
+	_, _, err := writer.Reset(fieldNames_SetSignaturePolicyKeyPageOperation)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field Type is missing")
 	}
 
 	switch len(errs) {
@@ -16311,7 +16666,67 @@ func (v *AuthoritySignature) UnmarshalFieldsFrom(reader *encoding.Reader) error 
 	if err != nil {
 		return encoding.Error{E: err}
 	}
+	v.unmarshalTrailingFields()
 	return nil
+}
+
+// unmarshalTrailingFields decodes the trailing fields from the extra data. It
+// sets them, and removes them from the extra data, only if encoding them again
+// reproduces the extra data exactly. Otherwise the fields stay empty and the
+// extra data is kept as it is, as a release without these fields keeps it.
+func (v *AuthoritySignature) unmarshalTrailingFields() {
+	if len(v.extraData) == 0 {
+		return
+	}
+
+	u := new(AuthoritySignature)
+	reader := encoding.NewReader(bytes.NewReader(v.extraData))
+	for {
+		if x := new(SignatureFamily); reader.ReadEnum(9, x) {
+			u.Families = append(u.Families, *x)
+		} else {
+			break
+		}
+	}
+
+	seen, err := reader.Reset(fieldNames_AuthoritySignature)
+	if err != nil {
+		return
+	}
+	rest, err := reader.ReadAll()
+	if err != nil {
+		return
+	}
+
+	// Without a trailing field there is nothing to take from the extra data
+	// (and the writer would add an empty object marker)
+	if true && len(u.Families) == 0 {
+		return
+	}
+
+	buffer := new(bytes.Buffer)
+	writer := encoding.NewWriter(buffer)
+	if !(len(u.Families) == 0) {
+		for _, v := range u.Families {
+			writer.WriteEnum(9, v)
+		}
+	}
+	_, _, err = writer.Reset(fieldNames_AuthoritySignature)
+	if err != nil {
+		return
+	}
+	buffer.Write(rest)
+	if !bytes.Equal(buffer.Bytes(), v.extraData) {
+		return
+	}
+	v.Families = u.Families
+	for i, s := range seen {
+		for len(v.fieldsSet) <= i {
+			v.fieldsSet = append(v.fieldsSet, false)
+		}
+		v.fieldsSet[i] = v.fieldsSet[i] || s
+	}
+	v.extraData = rest
 }
 
 func (v *BTCLegacySignature) UnmarshalBinary(data []byte) error {
@@ -17755,7 +18170,80 @@ func (v *KeyBook) UnmarshalFieldsFrom(reader *encoding.Reader) error {
 	if err != nil {
 		return encoding.Error{E: err}
 	}
+	v.unmarshalTrailingFields()
 	return nil
+}
+
+// unmarshalTrailingFields decodes the trailing fields from the extra data. It
+// sets them, and removes them from the extra data, only if encoding them again
+// reproduces the extra data exactly. Otherwise the fields stay empty and the
+// extra data is kept as it is, as a release without these fields keeps it.
+func (v *KeyBook) unmarshalTrailingFields() {
+	if len(v.extraData) == 0 {
+		return
+	}
+
+	u := new(KeyBook)
+	reader := encoding.NewReader(bytes.NewReader(v.extraData))
+	for {
+		if x := new(SignatureFamily); reader.ReadEnum(6, x) {
+			u.AcceptedFamilies = append(u.AcceptedFamilies, *x)
+		} else {
+			break
+		}
+	}
+	for {
+		if x := new(SignatureFamily); reader.ReadEnum(7, x) {
+			u.RequiredFamilies = append(u.RequiredFamilies, *x)
+		} else {
+			break
+		}
+	}
+
+	seen, err := reader.Reset(fieldNames_KeyBook)
+	if err != nil {
+		return
+	}
+	rest, err := reader.ReadAll()
+	if err != nil {
+		return
+	}
+
+	// Without a trailing field there is nothing to take from the extra data
+	// (and the writer would add an empty object marker)
+	if true && len(u.AcceptedFamilies) == 0 && len(u.RequiredFamilies) == 0 {
+		return
+	}
+
+	buffer := new(bytes.Buffer)
+	writer := encoding.NewWriter(buffer)
+	if !(len(u.AcceptedFamilies) == 0) {
+		for _, v := range u.AcceptedFamilies {
+			writer.WriteEnum(6, v)
+		}
+	}
+	if !(len(u.RequiredFamilies) == 0) {
+		for _, v := range u.RequiredFamilies {
+			writer.WriteEnum(7, v)
+		}
+	}
+	_, _, err = writer.Reset(fieldNames_KeyBook)
+	if err != nil {
+		return
+	}
+	buffer.Write(rest)
+	if !bytes.Equal(buffer.Bytes(), v.extraData) {
+		return
+	}
+	v.AcceptedFamilies = u.AcceptedFamilies
+	v.RequiredFamilies = u.RequiredFamilies
+	for i, s := range seen {
+		for len(v.fieldsSet) <= i {
+			v.fieldsSet = append(v.fieldsSet, false)
+		}
+		v.fieldsSet[i] = v.fieldsSet[i] || s
+	}
+	v.extraData = rest
 }
 
 func (v *KeyBookProof) UnmarshalBinary(data []byte) error {
@@ -19174,6 +19662,65 @@ func (v *RsaSha256Signature) UnmarshalFieldsFrom(reader *encoding.Reader) error 
 	return nil
 }
 
+func (v *SLHDSAShake256sSignature) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *SLHDSAShake256sSignature) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	var vType SignatureType
+	if x := new(SignatureType); reader.ReadEnum(1, x) {
+		vType = *x
+	}
+	if !(v.Type() == vType) {
+		return fmt.Errorf("field Type: not equal: want %v, got %v", v.Type(), vType)
+	}
+
+	return v.UnmarshalFieldsFrom(reader)
+}
+
+func (v *SLHDSAShake256sSignature) UnmarshalFieldsFrom(reader *encoding.Reader) error {
+	if x, ok := reader.ReadBytes(2); ok {
+		v.PublicKey = x
+	}
+	if x, ok := reader.ReadBytes(3); ok {
+		v.Signature = x
+	}
+	if x, ok := reader.ReadUrl(4); ok {
+		v.Signer = x
+	}
+	if x, ok := reader.ReadUint(5); ok {
+		v.SignerVersion = x
+	}
+	if x, ok := reader.ReadUint(6); ok {
+		v.Timestamp = x
+	}
+	if x := new(VoteType); reader.ReadEnum(7, x) {
+		v.Vote = *x
+	}
+	if x, ok := reader.ReadHash(8); ok {
+		v.TransactionHash = *x
+	}
+	if x, ok := reader.ReadString(9); ok {
+		v.Memo = x
+	}
+	if x, ok := reader.ReadBytes(10); ok {
+		v.Data = x
+	}
+
+	seen, err := reader.Reset(fieldNames_SLHDSAShake256sSignature)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *SendTokens) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -19316,6 +19863,52 @@ func (v *SetResponseThresholdKeyPageOperation) UnmarshalFieldsFrom(reader *encod
 	}
 
 	seen, err := reader.Reset(fieldNames_SetResponseThresholdKeyPageOperation)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	var vType KeyPageOperationType
+	if x := new(KeyPageOperationType); reader.ReadEnum(1, x) {
+		vType = *x
+	}
+	if !(v.Type() == vType) {
+		return fmt.Errorf("field Type: not equal: want %v, got %v", v.Type(), vType)
+	}
+
+	return v.UnmarshalFieldsFrom(reader)
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) UnmarshalFieldsFrom(reader *encoding.Reader) error {
+	for {
+		if x := new(SignatureFamily); reader.ReadEnum(2, x) {
+			v.Accepted = append(v.Accepted, *x)
+		} else {
+			break
+		}
+	}
+	for {
+		if x := new(SignatureFamily); reader.ReadEnum(3, x) {
+			v.Required = append(v.Required, *x)
+		} else {
+			break
+		}
+	}
+
+	seen, err := reader.Reset(fieldNames_SetSignaturePolicyKeyPageOperation)
 	if err != nil {
 		return encoding.Error{E: err}
 	}
@@ -20995,6 +21588,7 @@ func init() {
 		encoding.NewTypeField("cause", "string"),
 		encoding.NewTypeField("delegator", "string[]"),
 		encoding.NewTypeField("memo", "string"),
+		encoding.NewTypeField("families", "string[]"),
 	}, "AuthoritySignature", "authoritySignature")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21266,6 +21860,8 @@ func init() {
 		encoding.NewTypeField("bookType", "string"),
 		encoding.NewTypeField("authorities", "AuthorityEntry[]"),
 		encoding.NewTypeField("pageCount", "uint64"),
+		encoding.NewTypeField("acceptedFamilies", "string[]"),
+		encoding.NewTypeField("requiredFamilies", "string[]"),
 	}, "KeyBook", "keyBook")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21538,6 +22134,19 @@ func init() {
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("type", "string"),
+		encoding.NewTypeField("publicKey", "bytes"),
+		encoding.NewTypeField("signature", "bytes"),
+		encoding.NewTypeField("signer", "string"),
+		encoding.NewTypeField("signerVersion", "uint64"),
+		encoding.NewTypeField("timestamp", "uint64"),
+		encoding.NewTypeField("vote", "string"),
+		encoding.NewTypeField("transactionHash", "bytes32"),
+		encoding.NewTypeField("memo", "string"),
+		encoding.NewTypeField("data", "bytes"),
+	}, "SLHDSAShake256sSignature", "slhdsashake256sSignature")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("type", "string"),
 		encoding.NewTypeField("hash", "bytes32"),
 		encoding.NewTypeField("meta", "string"),
 		encoding.NewTypeField("to", "TokenRecipient[]"),
@@ -21558,6 +22167,12 @@ func init() {
 		encoding.NewTypeField("type", "string"),
 		encoding.NewTypeField("threshold", "uint64"),
 	}, "SetResponseThresholdKeyPageOperation", "setResponseThresholdKeyPageOperation")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("type", "string"),
+		encoding.NewTypeField("accepted", "string[]"),
+		encoding.NewTypeField("required", "string[]"),
+	}, "SetSignaturePolicyKeyPageOperation", "setSignaturePolicyKeyPageOperation")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("type", "string"),
@@ -22079,15 +22694,16 @@ func (v *AnchorMetadata) MarshalJSON() ([]byte, error) {
 
 func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 	u := struct {
-		Type      SignatureType               `json:"type"`
-		Origin    *url.URL                    `json:"origin,omitempty"`
-		Authority *url.URL                    `json:"authority,omitempty"`
-		Vote      VoteType                    `json:"vote,omitempty"`
-		TxID      *url.TxID                   `json:"txID,omitempty"`
-		Cause     *url.TxID                   `json:"cause,omitempty"`
-		Delegator encoding.JsonList[*url.URL] `json:"delegator,omitempty"`
-		Memo      string                      `json:"memo,omitempty"`
-		ExtraData *string                     `json:"$epilogue,omitempty"`
+		Type      SignatureType                      `json:"type"`
+		Origin    *url.URL                           `json:"origin,omitempty"`
+		Authority *url.URL                           `json:"authority,omitempty"`
+		Vote      VoteType                           `json:"vote,omitempty"`
+		TxID      *url.TxID                          `json:"txID,omitempty"`
+		Cause     *url.TxID                          `json:"cause,omitempty"`
+		Delegator encoding.JsonList[*url.URL]        `json:"delegator,omitempty"`
+		Memo      string                             `json:"memo,omitempty"`
+		Families  encoding.JsonList[SignatureFamily] `json:"families,omitempty"`
+		ExtraData *string                            `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
 	if !(v.Origin == nil) {
@@ -22110,6 +22726,9 @@ func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 	}
 	if !(len(v.Memo) == 0) {
 		u.Memo = v.Memo
+	}
+	if !(len(v.Families) == 0) {
+		u.Families = v.Families
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -22876,12 +23495,14 @@ func (v *IssueTokens) MarshalJSON() ([]byte, error) {
 
 func (v *KeyBook) MarshalJSON() ([]byte, error) {
 	u := struct {
-		Type        AccountType                       `json:"type"`
-		Url         *url.URL                          `json:"url,omitempty"`
-		BookType    BookType                          `json:"bookType,omitempty"`
-		Authorities encoding.JsonList[AuthorityEntry] `json:"authorities,omitempty"`
-		PageCount   uint64                            `json:"pageCount,omitempty"`
-		ExtraData   *string                           `json:"$epilogue,omitempty"`
+		Type             AccountType                        `json:"type"`
+		Url              *url.URL                           `json:"url,omitempty"`
+		BookType         BookType                           `json:"bookType,omitempty"`
+		Authorities      encoding.JsonList[AuthorityEntry]  `json:"authorities,omitempty"`
+		PageCount        uint64                             `json:"pageCount,omitempty"`
+		AcceptedFamilies encoding.JsonList[SignatureFamily] `json:"acceptedFamilies,omitempty"`
+		RequiredFamilies encoding.JsonList[SignatureFamily] `json:"requiredFamilies,omitempty"`
+		ExtraData        *string                            `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
 	if !(v.Url == nil) {
@@ -22895,6 +23516,12 @@ func (v *KeyBook) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.PageCount == 0) {
 		u.PageCount = v.PageCount
+	}
+	if !(len(v.AcceptedFamilies) == 0) {
+		u.AcceptedFamilies = v.AcceptedFamilies
+	}
+	if !(len(v.RequiredFamilies) == 0) {
+		u.RequiredFamilies = v.RequiredFamilies
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -23635,6 +24262,52 @@ func (v *RsaSha256Signature) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&u)
 }
 
+func (v *SLHDSAShake256sSignature) MarshalJSON() ([]byte, error) {
+	u := struct {
+		Type            SignatureType `json:"type"`
+		PublicKey       *string       `json:"publicKey,omitempty"`
+		Signature       *string       `json:"signature,omitempty"`
+		Signer          *url.URL      `json:"signer,omitempty"`
+		SignerVersion   uint64        `json:"signerVersion,omitempty"`
+		Timestamp       uint64        `json:"timestamp,omitempty"`
+		Vote            VoteType      `json:"vote,omitempty"`
+		TransactionHash *string       `json:"transactionHash,omitempty"`
+		Memo            string        `json:"memo,omitempty"`
+		Data            *string       `json:"data,omitempty"`
+		ExtraData       *string       `json:"$epilogue,omitempty"`
+	}{}
+	u.Type = v.Type()
+	if !(len(v.PublicKey) == 0) {
+		u.PublicKey = encoding.BytesToJSON(v.PublicKey)
+	}
+	if !(len(v.Signature) == 0) {
+		u.Signature = encoding.BytesToJSON(v.Signature)
+	}
+	if !(v.Signer == nil) {
+		u.Signer = v.Signer
+	}
+	if !(v.SignerVersion == 0) {
+		u.SignerVersion = v.SignerVersion
+	}
+	if !(v.Timestamp == 0) {
+		u.Timestamp = v.Timestamp
+	}
+	if !(v.Vote == 0) {
+		u.Vote = v.Vote
+	}
+	if !(v.TransactionHash == ([32]byte{})) {
+		u.TransactionHash = encoding.ChainToJSON(&v.TransactionHash)
+	}
+	if !(len(v.Memo) == 0) {
+		u.Memo = v.Memo
+	}
+	if !(len(v.Data) == 0) {
+		u.Data = encoding.BytesToJSON(v.Data)
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
 func (v *SendTokens) MarshalJSON() ([]byte, error) {
 	u := struct {
 		Type      TransactionType                    `json:"type"`
@@ -23698,6 +24371,24 @@ func (v *SetResponseThresholdKeyPageOperation) MarshalJSON() ([]byte, error) {
 	u.Type = v.Type()
 	if !(v.Threshold == 0) {
 		u.Threshold = v.Threshold
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) MarshalJSON() ([]byte, error) {
+	u := struct {
+		Type      KeyPageOperationType               `json:"type"`
+		Accepted  encoding.JsonList[SignatureFamily] `json:"accepted,omitempty"`
+		Required  encoding.JsonList[SignatureFamily] `json:"required,omitempty"`
+		ExtraData *string                            `json:"$epilogue,omitempty"`
+	}{}
+	u.Type = v.Type()
+	if !(len(v.Accepted) == 0) {
+		u.Accepted = v.Accepted
+	}
+	if !(len(v.Required) == 0) {
+		u.Required = v.Required
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -24937,15 +25628,16 @@ func (v *AnchorMetadata) UnmarshalJSON(data []byte) error {
 
 func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	u := struct {
-		Type      SignatureType               `json:"type"`
-		Origin    *url.URL                    `json:"origin,omitempty"`
-		Authority *url.URL                    `json:"authority,omitempty"`
-		Vote      VoteType                    `json:"vote,omitempty"`
-		TxID      *url.TxID                   `json:"txID,omitempty"`
-		Cause     *url.TxID                   `json:"cause,omitempty"`
-		Delegator encoding.JsonList[*url.URL] `json:"delegator,omitempty"`
-		Memo      string                      `json:"memo,omitempty"`
-		ExtraData *string                     `json:"$epilogue,omitempty"`
+		Type      SignatureType                      `json:"type"`
+		Origin    *url.URL                           `json:"origin,omitempty"`
+		Authority *url.URL                           `json:"authority,omitempty"`
+		Vote      VoteType                           `json:"vote,omitempty"`
+		TxID      *url.TxID                          `json:"txID,omitempty"`
+		Cause     *url.TxID                          `json:"cause,omitempty"`
+		Delegator encoding.JsonList[*url.URL]        `json:"delegator,omitempty"`
+		Memo      string                             `json:"memo,omitempty"`
+		Families  encoding.JsonList[SignatureFamily] `json:"families,omitempty"`
+		ExtraData *string                            `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
 	u.Origin = v.Origin
@@ -24955,6 +25647,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	u.Cause = v.Cause
 	u.Delegator = v.Delegator
 	u.Memo = v.Memo
+	u.Families = v.Families
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -24969,6 +25662,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	v.Cause = u.Cause
 	v.Delegator = u.Delegator
 	v.Memo = u.Memo
+	v.Families = u.Families
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -26088,18 +26782,22 @@ func (v *IssueTokens) UnmarshalJSON(data []byte) error {
 
 func (v *KeyBook) UnmarshalJSON(data []byte) error {
 	u := struct {
-		Type        AccountType                       `json:"type"`
-		Url         *url.URL                          `json:"url,omitempty"`
-		BookType    BookType                          `json:"bookType,omitempty"`
-		Authorities encoding.JsonList[AuthorityEntry] `json:"authorities,omitempty"`
-		PageCount   uint64                            `json:"pageCount,omitempty"`
-		ExtraData   *string                           `json:"$epilogue,omitempty"`
+		Type             AccountType                        `json:"type"`
+		Url              *url.URL                           `json:"url,omitempty"`
+		BookType         BookType                           `json:"bookType,omitempty"`
+		Authorities      encoding.JsonList[AuthorityEntry]  `json:"authorities,omitempty"`
+		PageCount        uint64                             `json:"pageCount,omitempty"`
+		AcceptedFamilies encoding.JsonList[SignatureFamily] `json:"acceptedFamilies,omitempty"`
+		RequiredFamilies encoding.JsonList[SignatureFamily] `json:"requiredFamilies,omitempty"`
+		ExtraData        *string                            `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
 	u.Url = v.Url
 	u.BookType = v.BookType
 	u.Authorities = v.AccountAuth.Authorities
 	u.PageCount = v.PageCount
+	u.AcceptedFamilies = v.AcceptedFamilies
+	u.RequiredFamilies = v.RequiredFamilies
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26111,6 +26809,8 @@ func (v *KeyBook) UnmarshalJSON(data []byte) error {
 	v.BookType = u.BookType
 	v.AccountAuth.Authorities = u.Authorities
 	v.PageCount = u.PageCount
+	v.AcceptedFamilies = u.AcceptedFamilies
+	v.RequiredFamilies = u.RequiredFamilies
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -27153,6 +27853,69 @@ func (v *RsaSha256Signature) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (v *SLHDSAShake256sSignature) UnmarshalJSON(data []byte) error {
+	u := struct {
+		Type            SignatureType `json:"type"`
+		PublicKey       *string       `json:"publicKey,omitempty"`
+		Signature       *string       `json:"signature,omitempty"`
+		Signer          *url.URL      `json:"signer,omitempty"`
+		SignerVersion   uint64        `json:"signerVersion,omitempty"`
+		Timestamp       uint64        `json:"timestamp,omitempty"`
+		Vote            VoteType      `json:"vote,omitempty"`
+		TransactionHash *string       `json:"transactionHash,omitempty"`
+		Memo            string        `json:"memo,omitempty"`
+		Data            *string       `json:"data,omitempty"`
+		ExtraData       *string       `json:"$epilogue,omitempty"`
+	}{}
+	u.Type = v.Type()
+	u.PublicKey = encoding.BytesToJSON(v.PublicKey)
+	u.Signature = encoding.BytesToJSON(v.Signature)
+	u.Signer = v.Signer
+	u.SignerVersion = v.SignerVersion
+	u.Timestamp = v.Timestamp
+	u.Vote = v.Vote
+	u.TransactionHash = encoding.ChainToJSON(&v.TransactionHash)
+	u.Memo = v.Memo
+	u.Data = encoding.BytesToJSON(v.Data)
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	if !(v.Type() == u.Type) {
+		return fmt.Errorf("field Type: not equal: want %v, got %v", v.Type(), u.Type)
+	}
+	if x, err := encoding.BytesFromJSON(u.PublicKey); err != nil {
+		return fmt.Errorf("error decoding PublicKey: %w", err)
+	} else {
+		v.PublicKey = x
+	}
+	if x, err := encoding.BytesFromJSON(u.Signature); err != nil {
+		return fmt.Errorf("error decoding Signature: %w", err)
+	} else {
+		v.Signature = x
+	}
+	v.Signer = u.Signer
+	v.SignerVersion = u.SignerVersion
+	v.Timestamp = u.Timestamp
+	v.Vote = u.Vote
+	if x, err := encoding.ChainFromJSON(u.TransactionHash); err != nil {
+		return fmt.Errorf("error decoding TransactionHash: %w", err)
+	} else {
+		v.TransactionHash = *x
+	}
+	v.Memo = u.Memo
+	if x, err := encoding.BytesFromJSON(u.Data); err != nil {
+		return fmt.Errorf("error decoding Data: %w", err)
+	} else {
+		v.Data = x
+	}
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (v *SendTokens) UnmarshalJSON(data []byte) error {
 	u := struct {
 		Type      TransactionType                    `json:"type"`
@@ -27251,6 +28014,32 @@ func (v *SetResponseThresholdKeyPageOperation) UnmarshalJSON(data []byte) error 
 		return fmt.Errorf("field Type: not equal: want %v, got %v", v.Type(), u.Type)
 	}
 	v.Threshold = u.Threshold
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (v *SetSignaturePolicyKeyPageOperation) UnmarshalJSON(data []byte) error {
+	u := struct {
+		Type      KeyPageOperationType               `json:"type"`
+		Accepted  encoding.JsonList[SignatureFamily] `json:"accepted,omitempty"`
+		Required  encoding.JsonList[SignatureFamily] `json:"required,omitempty"`
+		ExtraData *string                            `json:"$epilogue,omitempty"`
+	}{}
+	u.Type = v.Type()
+	u.Accepted = v.Accepted
+	u.Required = v.Required
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	if !(v.Type() == u.Type) {
+		return fmt.Errorf("field Type: not equal: want %v, got %v", v.Type(), u.Type)
+	}
+	v.Accepted = u.Accepted
+	v.Required = u.Required
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

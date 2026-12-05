@@ -53,3 +53,19 @@ UpdateAllowedKeyPageOperation:
       repeatable: true
       marshal-as: enum
       optional: true
+
+SetSignaturePolicyKeyPageOperation:
+  union: { type: keyPageOperation }
+  fields:
+    - name: Accepted
+      description: replaces the book's accepted signature families
+      type: SignatureFamily
+      repeatable: true
+      marshal-as: enum
+      optional: true
+    - name: Required
+      description: replaces the book's required signature families
+      type: SignatureFamily
+      repeatable: true
+      marshal-as: enum
+      optional: true

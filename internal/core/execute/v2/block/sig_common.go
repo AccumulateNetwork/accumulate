@@ -40,6 +40,10 @@ func (s *SignatureContext) maybeSendAuthoritySignature(batch *database.Batch, au
 	authSig.Vote = vote.Vote
 	authSig.TxID = s.transaction.ID()
 	authSig.Cause = s.message.ID()
+	if s.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
+		// The vote carries the families that produced it (AIP-058 section 6.1)
+		authSig.Families = protocol.SignatureFamilySetUnion(vote.Families)
+	}
 
 	// Check if the block threshold has been met
 	ok, err := s.blockThresholdIsMet(batch, s.transaction)
@@ -386,6 +390,18 @@ func (s *SignatureContext) signerIsAuthorized(batch *database.Batch, sig *protoc
 		}
 	}
 
+	// The vote of the book with a signature policy that governs the principal
+	// is accepted (AIP-058 section 7.3)
+	if s.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
+		ok, err := s.isPrincipalPolicyBook(batch, sig.Authority)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+		if ok {
+			return nil
+		}
+	}
+
 	// Delegate to the transaction executor?
 	val, ok := getValidator[chain.SignerValidator](s.Executor, s.transaction.Body.Type())
 	if ok {
@@ -399,6 +415,26 @@ func (s *SignatureContext) signerIsAuthorized(batch *database.Batch, sig *protoc
 	}
 
 	return s.authorityIsAccepted(batch, s.transaction, sig)
+}
+
+// isPrincipalPolicyBook returns true if the authority is the key book with a
+// signature policy that governs the transaction's principal.
+func (s *SignatureContext) isPrincipalPolicyBook(batch *database.Batch, authority *url.URL) (bool, error) {
+	principal, err := batch.Account(s.transaction.Header.Principal).Main().Get()
+	switch {
+	case err == nil:
+		// Ok
+	case errors.Is(err, errors.NotFound):
+		return false, nil
+	default:
+		return false, errors.UnknownError.WithFormat("load principal: %w", err)
+	}
+
+	book, err := chain.LoadPolicyBookOf(batch, principal)
+	if err != nil {
+		return false, errors.UnknownError.Wrap(err)
+	}
+	return book != nil && book.Url.Equal(authority), nil
 }
 
 func loadSigner(batch *database.Batch, signerUrl *url.URL) (protocol.Signer, error) {

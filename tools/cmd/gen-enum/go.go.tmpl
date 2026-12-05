@@ -82,7 +82,7 @@ func {{.Name}}ByName(name string) ({{.Name}}, bool) {
 	{{- $typ := (valueName .)}}
 	case "{{lower .Key}}":
 		return {{$typ}}, true
-	{{- if .Label}}
+	{{- if and .Label (ne (lower .Label) (lower .Key))}}
 	case "{{lower .Label}}":
 		return {{$typ}}, true
 	{{- end}}

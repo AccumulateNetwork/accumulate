@@ -288,6 +288,35 @@ MLDSA87Signature:
       type: bytes
       optional: true
 
+SLHDSAShake256sSignature:
+  union: { type: signature }
+  fields:
+    - name: PublicKey
+      type: bytes
+    - name: Signature
+      type: bytes
+    - name: Signer
+      type: url
+      pointer: true
+    - name: SignerVersion
+      type: uint
+    - name: Timestamp
+      type: uint
+      optional: true
+    - name: Vote
+      type: VoteType
+      marshal-as: enum
+      optional: true
+    - name: TransactionHash
+      type: hash
+      optional: true
+    - name: Memo
+      type: string
+      optional: true
+    - name: Data
+      type: bytes
+      optional: true
+
 ReceiptSignature:
   union: { type: signature }
   fields:
@@ -411,3 +440,10 @@ AuthoritySignature:
     - name: Memo
       type: string
       optional: true
+    - name: Families
+      description: are the signature families of the signatures and votes that produced this vote (AIP-058)
+      type: SignatureFamily
+      marshal-as: enum
+      repeatable: true
+      optional: true
+      trailing: true

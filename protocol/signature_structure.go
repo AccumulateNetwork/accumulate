@@ -13,13 +13,32 @@ import (
 )
 
 // SignatureFixedSize returns the fixed cryptographic size F of a key signature
-// type (AIP-057 section 6.1): the combined length of the public key and
-// signature of an ML-DSA-87 signature, and zero for every other type.
+// type (AIP-057 section 6.1, AIP-061 section 7.1): the combined length of the
+// public key and signature of an ML-DSA-87 or SLH-DSA-SHAKE-256s signature,
+// and zero for every other type. An SLH-DSA-SHAKE-256s signature never reaches
+// a fee or size computation before V2 Wallops, since an envelope that holds
+// one is rejected as a whole, so its row needs no version.
 func SignatureFixedSize(typ SignatureType) int {
-	if typ == SignatureTypeMLDSA87 {
+	switch typ {
+	case SignatureTypeMLDSA87:
 		return MLDSA87PublicKeySize + MLDSA87SignatureSize
+	case SignatureTypeSLHDSAShake256s:
+		return SLHDSAShake256sPublicKeySize + SLHDSAShake256sSignatureSize
 	}
 	return 0
+}
+
+// signatureExactSizes returns the exact public key and signature lengths of a
+// key signature type with fixed-size fields (AIP-057 section 6.2, AIP-061
+// section 7.2).
+func signatureExactSizes(typ SignatureType) (publicKey, signature int, ok bool) {
+	switch typ {
+	case SignatureTypeMLDSA87:
+		return MLDSA87PublicKeySize, MLDSA87SignatureSize, true
+	case SignatureTypeSLHDSAShake256s:
+		return SLHDSAShake256sPublicKeySize, SLHDSAShake256sSignatureSize, true
+	}
+	return 0, 0, false
 }
 
 // UserSignatureSize describes the size of a user signature (AIP-057 section
@@ -43,7 +62,7 @@ type UserSignatureSize struct {
 // CheckUserSignatureStructure performs the structural check of AIP-057
 // section 6.2 on a user signature: the innermost signature must be a key
 // signature within at most [DelegationDepthLimit] delegation layers, an
-// ML-DSA-87 key and signature must have their exact lengths, and the variable
+// ML-DSA-87 or SLH-DSA-SHAKE-256s key and signature must have their exact lengths, and the variable
 // part of the signature must not exceed [SignatureSizeMax]. Every failure is a
 // [errors.BadRequest].
 func CheckUserSignatureStructure(sig Signature) error {
@@ -84,12 +103,12 @@ func MeasureUserSignature(sig Signature) (UserSignatureSize, error) {
 	}
 
 	// Exact lengths
-	if inner.Type() == SignatureTypeMLDSA87 {
-		if n := len(inner.GetPublicKey()); n != MLDSA87PublicKeySize {
-			return sz, errors.BadRequest.WithFormat("malformed %v signature: public key is %d bytes, want %d", inner.Type(), n, MLDSA87PublicKeySize)
+	if wantKey, wantSig, ok := signatureExactSizes(inner.Type()); ok {
+		if n := len(inner.GetPublicKey()); n != wantKey {
+			return sz, errors.BadRequest.WithFormat("malformed %v signature: public key is %d bytes, want %d", inner.Type(), n, wantKey)
 		}
-		if n := len(inner.GetSignature()); n != MLDSA87SignatureSize {
-			return sz, errors.BadRequest.WithFormat("malformed %v signature: signature is %d bytes, want %d", inner.Type(), n, MLDSA87SignatureSize)
+		if n := len(inner.GetSignature()); n != wantSig {
+			return sz, errors.BadRequest.WithFormat("malformed %v signature: signature is %d bytes, want %d", inner.Type(), n, wantSig)
 		}
 	}
 

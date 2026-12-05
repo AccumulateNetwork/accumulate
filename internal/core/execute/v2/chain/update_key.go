@@ -70,7 +70,7 @@ func (x UpdateKey) AuthorityWillVote(delegate AuthDelegate, batch *database.Batc
 		// Ignore any signatures that are not the initiator
 		if ok, _ := protocol.SignatureDidInitiate(sig, transaction.Header.Initiator[:], nil); ok {
 			// Initiator received, transaction is ready
-			v := &AuthVote{Source: sig.GetSigner(), Vote: sig.GetVote()}
+			v := &AuthVote{Source: sig.GetSigner(), Vote: sig.GetVote(), Families: SignatureEntryFamilies(sig)}
 			return false, v, nil
 		}
 	}
@@ -179,6 +179,11 @@ func (UpdateKey) Execute(st *StateManager, tx *Delivery) (protocol.TransactionRe
 		return nil, fmt.Errorf("UpdateKey cannot be used to modify the validator key book")
 	}
 
+	// UpdateKey is rejected on a book with a signature policy
+	if st.Globals.ExecutorVersion.V2WallopsEnabled() && book.HasSignaturePolicy() {
+		return nil, updateKeyPolicyError(tx.Transaction, book)
+	}
+
 	// Do not update the key page version, do not reset LastUsedOn
 
 	isInit, initiator, err := st.AuthDelegate.TransactionIsInitiated(st.batch, tx.Transaction)
@@ -225,6 +230,40 @@ func (UpdateKey) Execute(st *StateManager, tx *Delivery) (protocol.TransactionRe
 		return nil, fmt.Errorf("failed to update %v: %v", page.GetUrl(), err)
 	}
 	return nil, nil
+}
+
+// CheckUpdateKeyPolicy rejects an UpdateKey whose principal is a page of a
+// book with a signature policy (AIP-058 section 7.1). CheckUpdateKeyPolicy
+// does nothing if the principal is not on this partition.
+func CheckUpdateKeyPolicy(batch *database.Batch, version protocol.ExecutorVersion, txn *protocol.Transaction) error {
+	if !version.V2WallopsEnabled() || txn.Body.Type() != protocol.TransactionTypeUpdateKey {
+		return nil
+	}
+
+	var page *protocol.KeyPage
+	err := batch.Account(txn.Header.Principal).Main().GetAs(&page)
+	switch {
+	case err == nil:
+		// Ok
+	case errors.Is(err, errors.NotFound), errors.Is(err, errors.WrongType):
+		return nil
+	default:
+		return errors.UnknownError.WithFormat("load principal: %w", err)
+	}
+
+	book, err := LoadSignerBook(batch, page)
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+	if book.HasSignaturePolicy() {
+		return updateKeyPolicyError(txn, book)
+	}
+	return nil
+}
+
+func updateKeyPolicyError(txn *protocol.Transaction, book *protocol.KeyBook) error {
+	return errors.NotAllowed.WithFormat("%v is not allowed on %v: %v has a signature policy; use %v",
+		protocol.TransactionTypeUpdateKey, txn.Header.Principal, book.Url, protocol.TransactionTypeUpdateKeyPage)
 }
 
 func requireKeyHash(h []byte) error {

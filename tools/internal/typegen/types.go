@@ -358,6 +358,12 @@ type Field struct {
 	Virtual bool
 	// NonBinary specifies whether the field is binary marshallable.
 	NonBinary bool `yaml:"non-binary"`
+	// Trailing specifies that the field was added after a release that keeps
+	// it, undecoded, in the extra data. A trailing field is decoded from the
+	// extra data, and only when encoding it again reproduces that data
+	// exactly; otherwise the data stays extra data, as that release keeps it.
+	// Trailing fields must come after every other binary field.
+	Trailing bool
 	// Toml specifies the name that should be used for TOML marshalling.
 	Toml string
 }

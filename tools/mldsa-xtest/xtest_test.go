@@ -108,7 +108,7 @@ func cases(t *testing.T) []*signed {
 // A CIRCL signature made by the protocol verifies with crypto/mldsa for M
 // under the context, and for nothing else.
 func TestCIRCLToGo(t *testing.T) {
-	ctx := string(protocol.MLDSA87Context)
+	ctx := string(protocol.MLDSA87Context())
 	for _, c := range cases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			var md []byte
@@ -129,7 +129,7 @@ func TestCIRCLToGo(t *testing.T) {
 // verifies through the protocol (CIRCL); one of any other message or under any
 // other context does not.
 func TestGoToCIRCL(t *testing.T) {
-	ctx := string(protocol.MLDSA87Context)
+	ctx := string(protocol.MLDSA87Context())
 	for _, c := range cases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			sk := goKey(t, c.seed)
@@ -149,7 +149,7 @@ func TestGoToCIRCL(t *testing.T) {
 			// Deterministic signing gives the same bytes in both libraries
 			_, csk := mldsa87.NewKeyFromSeed((*[32]byte)(c.seed))
 			cdet := make([]byte, mldsa87.SignatureSize)
-			require.NoError(t, mldsa87.SignTo(csk, m, protocol.MLDSA87Context, false, cdet))
+			require.NoError(t, mldsa87.SignTo(csk, m, protocol.MLDSA87Context(), false, cdet))
 			require.Equal(t, det, cdet)
 
 			circlVerify := func(pk, m, sig []byte, ctx string) bool {
@@ -180,7 +180,7 @@ type input struct {
 
 func wrongInputs(c *signed) map[string]input {
 	m := c.m()
-	ctx := string(protocol.MLDSA87Context)
+	ctx := string(protocol.MLDSA87Context())
 	mp := append([]byte{0x00, byte(len(ctx))}, ctx...)
 	mp = append(mp, m...)
 	inner := sha256.Sum256(append(append([]byte{}, c.inner.Metadata().Hash()...), c.txn.GetHash()...))
@@ -202,7 +202,7 @@ func wrongInputs(c *signed) map[string]input {
 func requireOnlyM(t *testing.T, c *signed, sig []byte, verify func(pk, m, sig []byte, ctx string) bool) {
 	t.Helper()
 	m := c.m()
-	ctx := string(protocol.MLDSA87Context)
+	ctx := string(protocol.MLDSA87Context())
 	pk := c.inner.PublicKey
 	require.True(t, verify(pk, m, sig, ctx))
 	for name, w := range wrongInputs(c) {

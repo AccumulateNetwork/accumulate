@@ -940,6 +940,8 @@ func NewKeyPageOperation(typ KeyPageOperationType) (KeyPageOperation, error) {
 		return new(SetRejectThresholdKeyPageOperation), nil
 	case KeyPageOperationTypeSetResponseThreshold:
 		return new(SetResponseThresholdKeyPageOperation), nil
+	case KeyPageOperationTypeSetSignaturePolicy:
+		return new(SetSignaturePolicyKeyPageOperation), nil
 	case KeyPageOperationTypeSetThreshold:
 		return new(SetThresholdKeyPageOperation), nil
 	case KeyPageOperationTypeUpdateAllowed:
@@ -980,6 +982,12 @@ func EqualKeyPageOperation(a, b KeyPageOperation) bool {
 		}
 		b, ok := b.(*SetResponseThresholdKeyPageOperation)
 		return ok && a.Equal(b)
+	case *SetSignaturePolicyKeyPageOperation:
+		if a == nil {
+			return b == nil
+		}
+		b, ok := b.(*SetSignaturePolicyKeyPageOperation)
+		return ok && a.Equal(b)
 	case *SetThresholdKeyPageOperation:
 		if a == nil {
 			return b == nil
@@ -1012,6 +1020,8 @@ func CopyKeyPageOperation(v KeyPageOperation) KeyPageOperation {
 	case *SetRejectThresholdKeyPageOperation:
 		return v.Copy()
 	case *SetResponseThresholdKeyPageOperation:
+		return v.Copy()
+	case *SetSignaturePolicyKeyPageOperation:
 		return v.Copy()
 	case *SetThresholdKeyPageOperation:
 		return v.Copy()
@@ -1115,6 +1125,8 @@ func NewSignature(typ SignatureType) (Signature, error) {
 		return new(RemoteSignature), nil
 	case SignatureTypeRsaSha256:
 		return new(RsaSha256Signature), nil
+	case SignatureTypeSLHDSAShake256s:
+		return new(SLHDSAShake256sSignature), nil
 	case SignatureTypeSet:
 		return new(SignatureSet), nil
 	case SignatureTypeTypedData:
@@ -1219,6 +1231,12 @@ func EqualSignature(a, b Signature) bool {
 		}
 		b, ok := b.(*RsaSha256Signature)
 		return ok && a.Equal(b)
+	case *SLHDSAShake256sSignature:
+		if a == nil {
+			return b == nil
+		}
+		b, ok := b.(*SLHDSAShake256sSignature)
+		return ok && a.Equal(b)
 	case *SignatureSet:
 		if a == nil {
 			return b == nil
@@ -1267,6 +1285,8 @@ func CopySignature(v Signature) Signature {
 	case *RemoteSignature:
 		return v.Copy()
 	case *RsaSha256Signature:
+		return v.Copy()
+	case *SLHDSAShake256sSignature:
 		return v.Copy()
 	case *SignatureSet:
 		return v.Copy()

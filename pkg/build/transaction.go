@@ -624,6 +624,17 @@ func (b UpdateKeyPageBuilder) SetResponseThreshold(v uint64) UpdateKeyPageBuilde
 	return b
 }
 
+// SetSignaturePolicy replaces the accepted and required signature families of
+// the principal's book (AIP-058). The principal must be page 1 of the book.
+// Empty sets remove the policy.
+func (b UpdateKeyPageBuilder) SetSignaturePolicy(accepted, required []protocol.SignatureFamily) UpdateKeyPageBuilder {
+	op := new(protocol.SetSignaturePolicyKeyPageOperation)
+	op.Accepted = accepted
+	op.Required = required
+	b.body.Operation = append(b.body.Operation, op)
+	return b
+}
+
 func (b UpdateKeyPageBuilder) UpdateAllowed() UpdateAllowedKeyPageOperationBuilder {
 	return UpdateAllowedKeyPageOperationBuilder{b: b}
 }

@@ -190,7 +190,7 @@ func TestCheckEnvelopeSignatureTypes(t *testing.T) {
 		require.ErrorContains(t, err, "unsupported signature type mldsa87")
 		require.NoError(t, CheckEnvelopeSignatureTypes(v, classical), "%v", v)
 	}
-	for _, v := range []protocol.ExecutorVersion{protocol.ExecutorVersionV2Starbase, protocol.ExecutorVersionVNext} {
+	for _, v := range []protocol.ExecutorVersion{protocol.ExecutorVersionV2Starbase, protocol.ExecutorVersionV2Wallops, protocol.ExecutorVersionVNext} {
 		require.NoError(t, CheckEnvelopeSignatureTypes(v, env), "%v", v)
 	}
 }
@@ -292,16 +292,23 @@ func placeIn(parent reflect.Value, i int, child reflect.Value) {
 	set(parent.Elem().Field(i))
 }
 
-// An MLDSA87 signature in any field of any type that can be decoded within an
-// envelope, directly or through other values, is found. The test builds the
-// graph of every type reachable from the envelope schema (an interface field
-// leads to every union member that implements it). For each field that can
-// lead to a signature it places a value holding an MLDSA87 signature in that
-// field, embeds the result in an envelope by the shortest path, and checks
-// that the walk finds the signature, that the encoded envelope decodes and the
-// walk finds it again, and that the same bytes with the signature type
-// replaced by an unassigned value do not decode.
-func TestEnvelopeSignatureTypeCoverage(t *testing.T) {
+// coveragePosition is an envelope that holds an element at one position.
+type coveragePosition struct {
+	name string
+	env  *messaging.Envelope
+}
+
+// coveragePositions returns an envelope for every position at which a value
+// that can be decoded within an envelope can hold an element. holder returns,
+// for a struct type that holds the element itself, a function that builds a
+// pointer to a value of the type holding it, and the names of the fields that
+// hold it, if any. The positions are the fields of every type reachable from
+// the envelope schema (an interface field leads to every union member that
+// implements it) that can lead to a holder, and the holders' own fields. Each
+// envelope holds the element at its position and reaches the position by the
+// shortest path.
+func coveragePositions(t *testing.T, holder func(reflect.Type) (func() reflect.Value, []string)) []coveragePosition {
+	t.Helper()
 	all := sigCoverageUnions(t)
 	impls := map[reflect.Type][]reflect.Type{}
 	missing := map[string]bool{}
@@ -343,7 +350,6 @@ func TestEnvelopeSignatureTypeCoverage(t *testing.T) {
 	}
 
 	root := reflect.TypeOf(messaging.Envelope{})
-	target := reflect.TypeOf(protocol.MLDSA87Signature{})
 
 	// Breadth-first from the envelope: the parent edge of each type
 	type edge struct {
@@ -370,11 +376,20 @@ func TestEnvelopeSignatureTypeCoverage(t *testing.T) {
 	}
 	sort.Strings(missingList)
 	require.Empty(t, missingList, "interfaces without a known union (add the union to sigCoverageUnions) or map fields")
-	require.Contains(t, parent, target, "MLDSA87Signature is not reachable from the envelope")
 
-	// For each type, the next step on a shortest path to an MLDSA87 signature
+	// The holders reachable from the envelope
+	build := map[reflect.Type]func() reflect.Value{}
+	fields := map[reflect.Type][]string{}
+	dist := map[reflect.Type]int{}
+	for s := range edges {
+		if b, f := holder(s); b != nil {
+			build[s], fields[s], dist[s] = b, f, 0
+		}
+	}
+	require.NotEmpty(t, build, "no holder is reachable from the envelope")
+
+	// For each type, the next step on a shortest path to a holder
 	next := map[reflect.Type]sigSlot{}
-	dist := map[reflect.Type]int{target: 0}
 	for changed := true; changed; {
 		changed = false
 		for s, sls := range edges {
@@ -392,12 +407,11 @@ func TestEnvelopeSignatureTypeCoverage(t *testing.T) {
 		}
 	}
 
-	// witness builds a pointer to a value of type s that holds an MLDSA87
-	// signature
+	// witness builds a pointer to a value of type s that holds the element
 	var witness func(s reflect.Type) reflect.Value
 	witness = func(s reflect.Type) reflect.Value {
-		if s == target {
-			return reflect.ValueOf(testMLDSA87Sig())
+		if b, ok := build[s]; ok {
+			return b()
 		}
 		v := reflect.New(s)
 		sl := next[s]
@@ -416,22 +430,58 @@ func TestEnvelopeSignatureTypeCoverage(t *testing.T) {
 		return v.Interface().(*messaging.Envelope)
 	}
 
-	var positions []string
+	var positions []coveragePosition
 	for s, sls := range edges {
 		for _, sl := range sls {
 			if _, ok := dist[sl.typ]; !ok {
 				continue
 			}
-			name := fmt.Sprintf("%s.%s=%s", s.Name(), s.Field(sl.field).Name, sl.typ.Name())
-			positions = append(positions, name)
 			v := reflect.New(s)
 			placeIn(v, sl.field, witness(sl.typ))
-			env := embed(s, v)
-			t.Run(name, func(t *testing.T) {
-				require.True(t, EnvelopeHasSignatureType(env, protocol.SignatureTypeMLDSA87), "not found")
-				requireUndecodableWithoutType18(t, env)
-			})
+			name := fmt.Sprintf("%s.%s=%s", s.Name(), s.Field(sl.field).Name, sl.typ.Name())
+			positions = append(positions, coveragePosition{name, embed(s, v)})
 		}
+	}
+	for s, names := range fields {
+		for _, f := range names {
+			positions = append(positions, coveragePosition{fmt.Sprintf("%s.%s=%s", s.Name(), f, elemOf(mustField(s, f).Type).Name()), embed(s, build[s]())})
+		}
+	}
+	sort.Slice(positions, func(i, j int) bool { return positions[i].name < positions[j].name })
+	return positions
+}
+
+func mustField(s reflect.Type, name string) reflect.StructField {
+	f, ok := s.FieldByName(name)
+	if !ok {
+		panic(fmt.Sprintf("%v has no field %s", s, name))
+	}
+	return f
+}
+
+// An MLDSA87 signature in any field of any type that can be decoded within an
+// envelope, directly or through other values, is found. For each position
+// (see [coveragePositions]) the test checks that the walk finds the
+// signature, that the encoded envelope decodes and the walk finds it again,
+// and that the same bytes with the signature type replaced by an unassigned
+// value do not decode.
+func TestEnvelopeSignatureTypeCoverage(t *testing.T) {
+	target := reflect.TypeOf(protocol.MLDSA87Signature{})
+	all := coveragePositions(t, func(s reflect.Type) (func() reflect.Value, []string) {
+		if s != target {
+			return nil, nil
+		}
+		return func() reflect.Value { return reflect.ValueOf(testMLDSA87Sig()) }, nil
+	})
+
+	var positions []string
+	for _, p := range all {
+		positions = append(positions, p.name)
+		env := p.env
+		t.Run(p.name, func(t *testing.T) {
+			require.True(t, EnvelopeHasSignatureType(env, protocol.SignatureTypeMLDSA87), "not found")
+			requireUndecodableWithoutType18(t, env)
+		})
 	}
 	sort.Strings(positions)
 	t.Logf("%d positions:\n%s", len(positions), strings.Join(positions, "\n"))

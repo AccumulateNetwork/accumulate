@@ -248,7 +248,7 @@ func (v *{{.FullName true false}}) UnmarshalBinaryFrom(rd io.Reader) error {
 	reader.IgnoreSizeLimit = true
 	{{- end}}
   	{{  range $i, $v := .Fields}}
-	{{- if and .IsBinary .IsMarshalled}}
+	{{- if and .IsBinary .IsMarshalled (not .Trailing)}}
 	{{- if .IsEmbedded}}
 	reader.ReadValue({{.Number}}, v.{{get .}}.UnmarshalBinaryFrom)
 	{{- else if not .Virtual}}
@@ -277,8 +277,81 @@ func (v *{{$typ.FullName true false}}) UnmarshalFieldsFrom(reader *encoding.Read
 	if err != nil {
 		return encoding.Error{E: err}
 	}
+	{{- if .HasTrailingFields}}
+	v.unmarshalTrailingFields()
+	{{- end}}
 	return nil
 }
+{{- if .HasTrailingFields}}
+
+// unmarshalTrailingFields decodes the trailing fields from the extra data. It
+// sets them, and removes them from the extra data, only if encoding them again
+// reproduces the extra data exactly. Otherwise the fields stay empty and the
+// extra data is kept as it is, as a release without these fields keeps it.
+func (v *{{.FullName true false}}) unmarshalTrailingFields() {
+	if len(v.extraData) == 0 {
+		return
+	}
+
+	u := new({{.FullName true false}})
+	reader := encoding.NewReader(bytes.NewReader(v.extraData))
+	{{- range .Fields}}
+	{{- if and .IsBinary .IsMarshalled .Trailing}}
+	{{binaryUnmarshalValue . "reader" (print "u." (get .))}}
+	{{- end}}
+	{{- end}}
+
+	seen, err := reader.Reset(fieldNames_{{.Name}})
+	if err != nil {
+		return
+	}
+	rest, err := reader.ReadAll()
+	if err != nil {
+		return
+	}
+
+	// Without a trailing field there is nothing to take from the extra data
+	// (and the writer would add an empty object marker)
+	if true{{range .Fields}}{{if and .IsBinary .IsMarshalled .Trailing}} && {{isZero . (print "u." (get .))}}{{end}}{{end}} {
+		return
+	}
+
+	buffer := new(bytes.Buffer)
+	writer := encoding.NewWriter(buffer)
+	{{- range .Fields}}
+	{{- if and .IsBinary .IsMarshalled .Trailing}}
+	{{- if .OmitEmpty}}
+	if !({{isZero . (print "u." (get .))}}) {
+		{{binaryMarshalValue . "writer" (print "u." (get .))}}
+	}
+	{{- else }}
+	{{binaryMarshalValue . "writer" (print "u." (get .))}}
+	{{- end}}
+	{{- end}}
+	{{- end}}
+	_, _, err = writer.Reset(fieldNames_{{.Name}})
+	if err != nil {
+		return
+	}
+	buffer.Write(rest)
+	if !bytes.Equal(buffer.Bytes(), v.extraData) {
+		return
+	}
+
+	{{- range .Fields}}
+	{{- if and .IsBinary .IsMarshalled .Trailing}}
+	v.{{get .}} = u.{{get .}}
+	{{- end}}
+	{{- end}}
+	for i, s := range seen {
+		for len(v.fieldsSet) <= i {
+			v.fieldsSet = append(v.fieldsSet, false)
+		}
+		v.fieldsSet[i] = v.fieldsSet[i] || s
+	}
+	v.extraData = rest
+}
+{{- end}}
 {{end}}{{end}}
 
 {{define "jsonField"}}

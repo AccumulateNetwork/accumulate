@@ -19,14 +19,14 @@ type InitHashMode int
 
 const (
 	// InitWithDefault, the zero value, initiates with a Merkle hash, or with
-	// a simple hash for an MLDSA87 signature.
+	// a simple hash for an MLDSA87 or SLHDSAShake256s signature.
 	InitWithDefault InitHashMode = iota
 
 	// Initiate with a simple hash.
 	InitWithSimpleHash
 
-	// Initiate with a Merkle hash. An MLDSA87 signature fails to initiate in
-	// this mode.
+	// Initiate with a Merkle hash. An MLDSA87 or SLHDSAShake256s signature
+	// fails to initiate in this mode.
 	//
 	// Deprecated: Use [InitWithSimpleHash].
 	InitWithMerkleHash
@@ -100,6 +100,12 @@ func (s *Builder) Import(sig protocol.Signature) (*Builder, error) {
 		s.Memo = sig.Memo
 		s.Data = sig.Data
 	case *protocol.MLDSA87Signature:
+		s.Url = sig.Signer
+		s.Version = sig.SignerVersion
+		s.Timestamp = TimestampFromValue(sig.Timestamp)
+		s.Memo = sig.Memo
+		s.Data = sig.Data
+	case *protocol.SLHDSAShake256sSignature:
 		s.Url = sig.Signer
 		s.Version = sig.SignerVersion
 		s.Timestamp = TimestampFromValue(sig.Timestamp)
@@ -234,7 +240,8 @@ func (s *Builder) prepare(init bool) (protocol.KeySignature, error) {
 		protocol.SignatureTypeEcdsaSha256,
 		protocol.SignatureTypeTypedData,
 		protocol.SignatureTypeBTCLegacy,
-		protocol.SignatureTypeMLDSA87:
+		protocol.SignatureTypeMLDSA87,
+		protocol.SignatureTypeSLHDSAShake256s:
 
 	case protocol.SignatureTypeReceipt, protocol.SignatureTypePartition:
 		// Calling Sign for SignatureTypeReceipt or SignatureTypeSynthetic makes zero sense
@@ -351,6 +358,16 @@ func (s *Builder) prepare(init bool) (protocol.KeySignature, error) {
 		sig.Memo = s.Memo
 		sig.Data = s.Data
 		return sig, s.Signer.SetPublicKey(sig)
+
+	case protocol.SignatureTypeSLHDSAShake256s:
+		sig := new(protocol.SLHDSAShake256sSignature)
+		sig.Signer = s.Url
+		sig.SignerVersion = s.Version
+		sig.Timestamp = timestamp
+		sig.Vote = s.Vote
+		sig.Memo = s.Memo
+		sig.Data = s.Data
+		return sig, s.Signer.SetPublicKey(sig)
 	default:
 		panic("unreachable")
 	}
@@ -375,6 +392,8 @@ func (s *Builder) sign(sig protocol.Signature, sigMdHash, hash []byte) error {
 	case *protocol.EcdsaSha256Signature:
 		sig.TransactionHash = *(*[32]byte)(hash)
 	case *protocol.MLDSA87Signature:
+		sig.TransactionHash = *(*[32]byte)(hash)
+	case *protocol.SLHDSAShake256sSignature:
 		sig.TransactionHash = *(*[32]byte)(hash)
 	case *protocol.DelegatedSignature:
 		if sigMdHash == nil {
@@ -419,13 +438,14 @@ func (s *Builder) Initiate(txn *protocol.Transaction) (protocol.Signature, error
 		}
 	}
 
-	// An MLDSA87 signature initiates with the simple hash, and an explicit
-	// request for a Merkle hash fails
-	if s.Type == protocol.SignatureTypeMLDSA87 && s.InitMode == InitWithMerkleHash {
+	// An MLDSA87 or SLHDSAShake256s signature initiates with the simple
+	// hash, and an explicit request for a Merkle hash fails
+	plainOnly := s.Type == protocol.SignatureTypeMLDSA87 || s.Type == protocol.SignatureTypeSLHDSAShake256s
+	if plainOnly && s.InitMode == InitWithMerkleHash {
 		return nil, fmt.Errorf("%v signatures cannot initiate with a Merkle hash", s.Type)
 	}
 
-	if s.InitMode == InitWithSimpleHash || s.Type == protocol.SignatureTypeMLDSA87 {
+	if s.InitMode == InitWithSimpleHash || plainOnly {
 		txn.Header.Initiator = *(*[32]byte)(sig.Metadata().Hash())
 	} else {
 		init, err := sig.(protocol.UserSignature).Initiator()
