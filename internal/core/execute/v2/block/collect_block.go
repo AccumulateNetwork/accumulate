@@ -35,13 +35,109 @@ import (
 // nothing is released here, so a block whose entries this node's store says
 // are already delivered still holds them — SettleStaging drops exactly those
 // once the pulled state says what `Delivered` is at Q.
+//
+// Which envelopes are taken in at all depends on the executor version of the
+// block (AIP-057: before V2Starbase an envelope with an MLDSA87 signature is
+// refused as a whole), and that is the version of the state the block
+// executes on, not the globals this executor loaded when it started: a node
+// that starts from a pre-Starbase state and joins a Starbase network would
+// otherwise drop envelopes its peers keep (#4659 review). The version is read
+// from the state collected against (collectVersion). Where that does not say,
+// a block with an envelope the version decides is not taken in now but kept,
+// with every block after it so the order holds, and taken in once a state
+// says -- at the latest when staging settles at Q.
 func (x *Executor) CollectBlock(batch *database.Batch, params execute.BlockParams, envelopes []*messaging.Envelope) (*execute.CollectedBlock, error) {
+	version, known, err := x.collectVersion(batch, params)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
+	x.collectDeferredMu.Lock()
+	defer x.collectDeferredMu.Unlock()
+	if !known && (len(x.collectDeferred) > 0 || anyVersionDecides(envelopes)) {
+		x.collectDeferred = append(x.collectDeferred, deferredCollect{params, envelopes})
+		return &execute.CollectedBlock{Deferred: len(x.collectDeferred)}, nil
+	}
+	out := new(execute.CollectedBlock)
+	if known {
+		err = x.collectDeferredWith(batch, version, out)
+		if err != nil {
+			return nil, errors.UnknownError.Wrap(err)
+		}
+	}
+	err = x.collectWith(batch, params, envelopes, version, out)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+	return out, nil
+}
+
+// A deferredCollect is a committed block a collecting node has not taken into
+// staging yet, because the executor version that decides some of its
+// envelopes was not known when it was collected.
+type deferredCollect struct {
+	params    execute.BlockParams
+	envelopes []*messaging.Envelope
+}
+
+// collectVersion is the executor version that applies to a block collected
+// against batch, and whether batch says. A collecting node collects the blocks
+// through Q + 1 against the pulled state at Q (Buffer.StageThrough), whose
+// system ledger names the version Q + 1 executes with -- and, since versions
+// only rise, no block before it executed with a later one. A store with no
+// system ledger, or a block known to be past Q + 1, does not say.
+func (x *Executor) collectVersion(batch *database.Batch, params execute.BlockParams) (protocol.ExecutorVersion, bool, error) {
+	var ledger *protocol.SystemLedger
+	err := batch.Account(x.Describe.Ledger()).Main().GetAs(&ledger)
+	switch {
+	case errors.Is(err, errors.NotFound):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, errors.UnknownError.WithFormat("load %v: %w", x.Describe.Ledger(), err)
+	}
+	if params.Index > ledger.Index+1 {
+		return 0, false, nil
+	}
+	return ledger.ExecutorVersion, true, nil
+}
+
+// anyVersionDecides is whether the executor version decides whether any of
+// the envelopes is taken in: whether one is refused at the lowest version.
+func anyVersionDecides(envelopes []*messaging.Envelope) bool {
+	for _, env := range envelopes {
+		if execute.CheckEnvelopeSignatureTypes(0, env) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// collectDeferredWith takes the deferred blocks into staging, in order, with
+// the version that is now known, adding what they held to out. The caller
+// holds collectDeferredMu.
+func (x *Executor) collectDeferredWith(batch *database.Batch, version protocol.ExecutorVersion, out *execute.CollectedBlock) error {
+	for len(x.collectDeferred) > 0 {
+		d := x.collectDeferred[0]
+		err := x.collectWith(batch, d.params, d.envelopes, version, out)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+		x.collectDeferred = x.collectDeferred[1:]
+	}
+	x.collectDeferred = nil
+	return nil
+}
+
+// collectWith takes one block into staging with the given executor version,
+// adding what it held to out.
+func (x *Executor) collectWith(batch *database.Batch, params execute.BlockParams, envelopes []*messaging.Envelope, version protocol.ExecutorVersion, out *execute.CollectedBlock) error {
 	b := &Block{
-		BlockParams: params,
-		Executor:    x,
-		Batch:       batch,
-		staging:     x.staging().Begin(),
-		positions:   new(positionCache),
+		BlockParams:     params,
+		Executor:        x,
+		Batch:           batch,
+		staging:         x.staging().Begin(),
+		positions:       new(positionCache),
+		executorVersion: version,
 	}
 
 	c := b.classify(envelopes)
@@ -55,11 +151,10 @@ func (x *Executor) CollectBlock(batch *database.Batch, params execute.BlockParam
 		err := b.intakeProof(p.source, p.proof, p.siblings)
 		if err != nil && !errors.Is(err, errors.BadRequest) {
 			b.staging.Discard()
-			return nil, errors.UnknownError.Wrap(err)
+			return errors.UnknownError.Wrap(err)
 		}
 	}
 
-	out := new(execute.CollectedBlock)
 	keys := make([]string, 0, len(c.streams))
 	for k := range c.streams {
 		keys = append(keys, k)
@@ -70,7 +165,7 @@ func (x *Executor) CollectBlock(batch *database.Batch, params execute.BlockParam
 		pos, err := b.positionOf(str)
 		if err != nil {
 			b.staging.Discard()
-			return nil, errors.UnknownError.Wrap(err)
+			return errors.UnknownError.Wrap(err)
 		}
 		// Release what the store already says is delivered, as closing a
 		// block does for every stream it positioned. A collecting node never
@@ -94,7 +189,7 @@ func (x *Executor) CollectBlock(batch *database.Batch, params execute.BlockParam
 			notHeld, err := b.collectArrival(str, pos.delivered, c.arrivals[k][n])
 			if err != nil {
 				b.staging.Discard()
-				return nil, errors.UnknownError.Wrap(err)
+				return errors.UnknownError.Wrap(err)
 			}
 			if notHeld == "" {
 				out.Held++
@@ -110,7 +205,7 @@ func (x *Executor) CollectBlock(batch *database.Batch, params execute.BlockParam
 	}
 
 	b.staging.Commit()
-	return out, nil
+	return nil
 }
 
 // CollectCommittedBlock is CollectBlock for a caller with no batch of its own
@@ -314,6 +409,16 @@ func (x *Executor) SettleStaging(batch *database.Batch, q uint64) error {
 	if ledger.Index > q {
 		return errors.Conflict.WithFormat("%s: cannot settle staging at block %d against state at block %d",
 			x.Describe.PartitionId, q, ledger.Index)
+	}
+
+	// The blocks collected before any state said which executor version
+	// decides their envelopes are taken in now, with the version Q + 1
+	// executes with (CollectBlock).
+	x.collectDeferredMu.Lock()
+	err = x.collectDeferredWith(batch, ledger.ExecutorVersion, new(execute.CollectedBlock))
+	x.collectDeferredMu.Unlock()
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
 	}
 
 	// The globals the block after Q executes with are the state's at Q, not

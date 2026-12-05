@@ -35,7 +35,8 @@ func TestExecutorVersionNumbersAreFrozen(t *testing.T) {
 		ExecutorVersionV2Tanegashima:        9,
 		ExecutorVersionV2Kourou:             10,
 		ExecutorVersionV2Canaveral:          11,
-		ExecutorVersionVNext:                12,
+		ExecutorVersionV2Starbase:           12,
+		ExecutorVersionVNext:                13,
 	}
 	for v, n := range frozen {
 		assert.Equal(t, n, uint64(v),
@@ -56,6 +57,7 @@ func TestExecutorVersionsAreOrdered(t *testing.T) {
 		ExecutorVersionV2Tanegashima,
 		ExecutorVersionV2Kourou,
 		ExecutorVersionV2Canaveral,
+		ExecutorVersionV2Starbase,
 		ExecutorVersionVNext,
 	}
 	for i := 1; i < len(ladder); i++ {
@@ -66,8 +68,8 @@ func TestExecutorVersionsAreOrdered(t *testing.T) {
 
 // The init() panic in version.go guards the SHAPE (Latest+1 == VNext); this
 // guards the VALUE.
-func TestExecutorVersionLatestIsCanaveral(t *testing.T) {
-	assert.Equal(t, ExecutorVersionV2Canaveral, ExecutorVersionLatest)
+func TestExecutorVersionLatestIsStarbase(t *testing.T) {
+	assert.Equal(t, ExecutorVersionV2Starbase, ExecutorVersionLatest)
 }
 
 // A renumber cannot silently move a label onto a different number: every
@@ -100,6 +102,12 @@ func TestV2CanaveralEnabled_Boundaries(t *testing.T) {
 	assert.False(t, ExecutorVersionV2Kourou.V2CanaveralEnabled(), "false at 10")
 	assert.True(t, ExecutorVersionV2Canaveral.V2CanaveralEnabled(), "true at 11")
 	assert.True(t, ExecutorVersionVNext.V2CanaveralEnabled(), "true above 11")
+}
+
+func TestV2StarbaseEnabled_Boundaries(t *testing.T) {
+	assert.False(t, ExecutorVersionV2Canaveral.V2StarbaseEnabled(), "false at 11")
+	assert.True(t, ExecutorVersionV2Starbase.V2StarbaseEnabled(), "true at 12")
+	assert.True(t, ExecutorVersionVNext.V2StarbaseEnabled(), "true above 12")
 }
 
 func TestUnknownVersionStringIsRejected(t *testing.T) {

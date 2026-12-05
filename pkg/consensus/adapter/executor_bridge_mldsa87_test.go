@@ -1,0 +1,157 @@
+// Copyright 2026 The Accumulate Authors
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+package adapter
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/consensus/types"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/protocol"
+)
+
+// gatedExec applies the executors' envelope check at V2Canaveral and
+// otherwise behaves as fakeExec, so an envelope the check misses is processed
+// and one it catches is not. TestMLDSA87EnvelopeGatePositions (test/e2e) runs
+// the same positions through the real executors and this layer.
+type gatedExec struct {
+	fakeExec
+	calls int
+}
+
+func (x *gatedExec) gate(env *messaging.Envelope) error {
+	x.calls++
+	err := execute.CheckEnvelopeSignatureTypes(protocol.ExecutorVersionV2Canaveral, env)
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+	return nil
+}
+
+func (x *gatedExec) Validate(env *messaging.Envelope, _ bool) ([]*protocol.TransactionStatus, error) {
+	if err := x.gate(env); err != nil {
+		return nil, err
+	}
+	return []*protocol.TransactionStatus{{TxID: protocol.AcmeUrl().WithTxID([32]byte{1})}}, nil
+}
+
+func (x *gatedExec) Begin(params execute.BlockParams) (execute.Block, error) {
+	b, err := x.fakeExec.Begin(params)
+	if err != nil {
+		return nil, err
+	}
+	return gatedBlock{Block: b, x: x}, nil
+}
+
+type gatedBlock struct {
+	execute.Block
+	x *gatedExec
+}
+
+func (b gatedBlock) Process(env *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+	if err := b.x.gate(env); err != nil {
+		return nil, err
+	}
+	return b.Block.Process(env)
+}
+
+// Before Starbase, transaction validation and block production give an
+// envelope that contains an MLDSA87 signature the outcome they give an
+// envelope that fails to decode: validation refuses it, and a block that
+// carries it executes nothing of it and has the same hash. This is the
+// DAG-BFT counterpart of the ABCI mapping test on main.
+func TestMLDSA87EnvelopeResultMatchesUndecodable(t *testing.T) {
+	ml := &protocol.MLDSA87Signature{PublicKey: []byte{1}, Signature: []byte{2}}
+	burn := &protocol.Transaction{Header: protocol.TransactionHeader{Principal: protocol.AcmeUrl()}, Body: &protocol.BurnTokens{}}
+	fwd := &protocol.Transaction{
+		Header: protocol.TransactionHeader{Principal: protocol.AcmeUrl()},
+		Body:   &protocol.SyntheticForwardTransaction{Signatures: []protocol.RemoteSignature{{Destination: protocol.AcmeUrl(), Signature: ml}}},
+	}
+	ed := &protocol.ED25519Signature{PublicKey: []byte{3}}
+	cases := map[string]*messaging.Envelope{
+		"delegated signature": {
+			Transaction: []*protocol.Transaction{burn},
+			Signatures:  []protocol.Signature{ed, &protocol.DelegatedSignature{Signature: ml, Delegator: protocol.AcmeUrl()}},
+		},
+		"forwarded signature in a transaction body": {
+			Messages: []messaging.Message{
+				&messaging.TransactionMessage{Transaction: fwd},
+				&messaging.SignatureMessage{Signature: ed, TxID: fwd.ID()},
+			},
+		},
+		"network update body": {
+			Transaction: []*protocol.Transaction{burn},
+			Signatures:  []protocol.Signature{ed},
+			Messages:    []messaging.Message{&messaging.NetworkUpdate{Accounts: []*protocol.NetworkAccountUpdate{{Name: "x", Body: fwd.Body}}}},
+		},
+	}
+	for name, env := range cases {
+		t.Run(name, func(t *testing.T) { testMLDSA87EnvelopeResult(t, env, ml) })
+	}
+}
+
+func testMLDSA87EnvelopeResult(t *testing.T, env *messaging.Envelope, ml *protocol.MLDSA87Signature) {
+	logs := captureWarnings(t)
+
+	good, err := env.MarshalBinary()
+	require.NoError(t, err)
+
+	// The same bytes with the MLDSA87 type (18) replaced by a type no
+	// release knows: this binary fails to decode them exactly where a
+	// release without MLDSA87 fails to decode the original
+	mlBytes, err := ml.MarshalBinary()
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x01, 0x12}, mlBytes[:2])
+	i := bytes.Index(good, mlBytes)
+	require.Positive(t, i)
+	undecodable := bytes.Clone(good)
+	undecodable[i+1] = 0x7f
+	require.Error(t, new(messaging.Envelope).UnmarshalBinary(undecodable))
+
+	// Validation
+	x := new(gatedExec)
+	bridge, err := NewExecutorBridge(ExecutorBridgeConfig{Executor: x, PartitionID: "bvn1"})
+	require.NoError(t, err)
+	require.Error(t, bridge.ValidateTransaction(undecodable))
+	require.Zero(t, x.calls, "the executor saw an undecodable envelope")
+	err = bridge.ValidateTransaction(good)
+	require.ErrorContains(t, err, "unsupported signature type mldsa87")
+	require.Equal(t, 1, x.calls)
+
+	// Block production
+	produce := func(tx []byte) ([32]byte, *gatedExec) {
+		x := new(gatedExec)
+		bridge, err := NewExecutorBridge(ExecutorBridgeConfig{Executor: x, PartitionID: "bvn1"})
+		require.NoError(t, err)
+		hash, err := bridge.ProduceBlock(context.Background(), BlockParams{
+			Index:   9,
+			Time:    time.Unix(100, 0),
+			Batches: []*types.Batch{types.NewBatch([][]byte{tx})},
+		})
+		require.NoError(t, err, "one refused envelope must not fail the block")
+		return hash, x
+	}
+	want, xu := produce(undecodable)
+	require.Zero(t, xu.calls, "the executor saw an undecodable envelope")
+	got, xg := produce(good)
+	require.Equal(t, 1, xg.calls)
+	require.Empty(t, xu.processed)
+	require.Empty(t, xg.processed, "a message of the envelope was executed")
+	require.Equal(t, want, got, "the block hash differs from that of a block with an undecodable envelope")
+
+	recs := logs.matching("Block execution accounting")
+	require.Len(t, recs, 2)
+	for _, r := range recs {
+		require.Equal(t, "0", attrsOf(r)["executed"], "the envelope was counted as executed")
+	}
+}

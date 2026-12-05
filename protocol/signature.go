@@ -19,6 +19,7 @@ import (
 	"io"
 
 	"github.com/btcsuite/btcutil/base58"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/hash"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/smt/common"
 	altcrypto "gitlab.com/accumulatenetwork/accumulate/pkg/crypto"
@@ -98,7 +99,8 @@ func PublicKeyHash(key []byte, typ SignatureType) ([]byte, error) {
 	case SignatureTypeED25519,
 		SignatureTypeLegacyED25519,
 		SignatureTypeRsaSha256,
-		SignatureTypeEcdsaSha256:
+		SignatureTypeEcdsaSha256,
+		SignatureTypeMLDSA87:
 		return doSha256(key), nil
 
 	case SignatureTypeRCD1:
@@ -1029,6 +1031,132 @@ func (s *AuthoritySignature) RoutingLocation() *url.URL {
 		return s.Delegator[0]
 	}
 	return s.TxID.Account()
+}
+
+/*
+ * ML-DSA-87 Signature (AIP-057)
+ */
+
+const (
+	// MLDSA87PublicKeySize is the length of an ML-DSA-87 public key (FIPS 204
+	// pkEncode).
+	MLDSA87PublicKeySize = 2592
+
+	// MLDSA87SignatureSize is the length of an ML-DSA-87 signature (FIPS 204
+	// sigEncode).
+	MLDSA87SignatureSize = 4627
+
+	// MLDSA87SeedSize is the length of an ML-DSA-87 private key as stored by
+	// Accumulate: the FIPS 204 key generation seed xi.
+	MLDSA87SeedSize = 32
+)
+
+// MLDSA87Context is the FIPS 204 context string of every ML-DSA-87 user
+// signature.
+var MLDSA87Context = []byte("accumulate/sig/v1")
+
+// Compile-time checks that the constants match the library.
+var _ [MLDSA87PublicKeySize]byte = [mldsa87.PublicKeySize]byte{}
+var _ [MLDSA87SignatureSize]byte = [mldsa87.SignatureSize]byte{}
+var _ [MLDSA87SeedSize]byte = [mldsa87.SeedSize]byte{}
+
+// MLDSA87KeyFromSeed derives an ML-DSA-87 key pair from a 32-byte seed and
+// returns the encoded public key.
+func MLDSA87KeyFromSeed(seed []byte) (publicKey []byte, err error) {
+	_, pk, err := mldsa87KeyFromSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	return pk.Bytes(), nil
+}
+
+func mldsa87KeyFromSeed(seed []byte) (*mldsa87.PrivateKey, *mldsa87.PublicKey, error) {
+	if len(seed) != MLDSA87SeedSize {
+		return nil, nil, errors.BadRequest.WithFormat("invalid ML-DSA-87 seed: want %d bytes, got %d", MLDSA87SeedSize, len(seed))
+	}
+	var s [MLDSA87SeedSize]byte
+	copy(s[:], seed)
+	pk, sk := mldsa87.NewKeyFromSeed(&s)
+	return sk, pk, nil
+}
+
+// SignMLDSA87 signs the signing hash with the ML-DSA-87 key derived from the
+// 32-byte seed, using hedged (randomized) signing and [MLDSA87Context].
+func SignMLDSA87(sig *MLDSA87Signature, seed, sigMdHash, txnHash []byte) error {
+	sk, _, err := mldsa87KeyFromSeed(seed)
+	if err != nil {
+		return err
+	}
+
+	out := make([]byte, MLDSA87SignatureSize)
+	err = mldsa87.SignTo(sk, signingHash(sig, doSha256, sigMdHash, txnHash), MLDSA87Context, true, out)
+	if err != nil {
+		return errors.InternalError.Wrap(err)
+	}
+	sig.Signature = out
+	return nil
+}
+
+// GetSigner returns Signer.
+func (s *MLDSA87Signature) GetSigner() *url.URL { return s.Signer }
+
+// RoutingLocation returns Signer.
+func (s *MLDSA87Signature) RoutingLocation() *url.URL { return s.Signer }
+
+// GetSignerVersion returns SignerVersion.
+func (s *MLDSA87Signature) GetSignerVersion() uint64 { return s.SignerVersion }
+
+// GetTimestamp returns Timestamp.
+func (s *MLDSA87Signature) GetTimestamp() uint64 { return s.Timestamp }
+
+// GetPublicKeyHash returns the SHA-256 hash of PublicKey.
+func (s *MLDSA87Signature) GetPublicKeyHash() []byte { return doSha256(s.PublicKey) }
+
+// GetPublicKey returns PublicKey.
+func (s *MLDSA87Signature) GetPublicKey() []byte { return s.PublicKey }
+
+// GetSignature returns Signature.
+func (s *MLDSA87Signature) GetSignature() []byte { return s.Signature }
+
+// GetTransactionHash returns TransactionHash.
+func (s *MLDSA87Signature) GetTransactionHash() [32]byte { return s.TransactionHash }
+
+// Hash returns the hash of the signature.
+func (s *MLDSA87Signature) Hash() []byte { return signatureHash(s) }
+
+// Metadata returns the signature's metadata.
+func (s *MLDSA87Signature) Metadata() Signature {
+	r := s.Copy()                  // Copy the struct
+	r.Signature = nil              // Clear the signature
+	r.TransactionHash = [32]byte{} // And the transaction hash
+	return r
+}
+
+// Initiator returns [ErrCannotInitiate]. [MLDSA87Signature] only supports
+// simple initiator hashes.
+func (s *MLDSA87Signature) Initiator() (hash.Hasher, error) {
+	return nil, ErrCannotInitiate
+}
+
+// GetVote returns how the signer votes on a particular transaction
+func (s *MLDSA87Signature) GetVote() VoteType {
+	return s.Vote
+}
+
+// Verify returns true if this signature is a valid ML-DSA-87 signature, under
+// [MLDSA87Context], of M = SHA-256(metadata hash || transaction hash), where
+// the metadata is that of the outer signature. M is the only message checked.
+func (e *MLDSA87Signature) Verify(sig Signature, msg Signable) bool {
+	if len(e.PublicKey) != MLDSA87PublicKeySize || len(e.Signature) != MLDSA87SignatureSize {
+		return false
+	}
+	pk := new(mldsa87.PublicKey)
+	if pk.UnmarshalBinary(e.PublicKey) != nil {
+		return false
+	}
+	return verifySig(e, sig, false, msg, func(m []byte) bool {
+		return mldsa87.Verify(pk, m, MLDSA87Context, e.Signature)
+	})
 }
 
 /*

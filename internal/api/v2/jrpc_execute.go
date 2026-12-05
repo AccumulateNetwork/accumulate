@@ -111,6 +111,9 @@ func (r txRequestSigner) SetPublicKey(sig protocol.Signature) error {
 	case *protocol.ETHSignature:
 		sig.PublicKey = r.Signer.PublicKey
 
+	case *protocol.MLDSA87Signature:
+		sig.PublicKey = r.Signer.PublicKey
+
 	default:
 		return fmt.Errorf("cannot set the public key on a %T", sig)
 	}
@@ -136,6 +139,9 @@ func (r txRequestSigner) Sign(sig protocol.Signature, sigMdHash, message []byte)
 		sig.Signature = r.Signature
 
 	case *protocol.ETHSignature:
+		sig.Signature = r.Signature
+
+	case *protocol.MLDSA87Signature:
 		sig.Signature = r.Signature
 
 	default:
@@ -317,7 +323,8 @@ func processExecuteRequest(req *TxRequest, payload []byte) (*messaging.Envelope,
 		SetTimestamp(req.Signer.Timestamp).
 		SetUrl(req.Signer.Url).
 		SetSigner(txRequestSigner{req})
-	if req.Signer.UseSimpleHash {
+	if req.Signer.UseSimpleHash || req.Signer.SignatureType == protocol.SignatureTypeMLDSA87 {
+		// An MLDSA87 signature always initiates with a simple hash
 		sigBuilder.UseSimpleHash()
 	} else {
 		sigBuilder.UseMerkleHash() //nolint:staticcheck

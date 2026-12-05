@@ -1105,6 +1105,8 @@ func NewSignature(typ SignatureType) (Signature, error) {
 		return new(InternalSignature), nil
 	case SignatureTypeLegacyED25519:
 		return new(LegacyED25519Signature), nil
+	case SignatureTypeMLDSA87:
+		return new(MLDSA87Signature), nil
 	case SignatureTypePartition:
 		return new(PartitionSignature), nil
 	case SignatureTypeRCD1:
@@ -1189,6 +1191,12 @@ func EqualSignature(a, b Signature) bool {
 		}
 		b, ok := b.(*LegacyED25519Signature)
 		return ok && a.Equal(b)
+	case *MLDSA87Signature:
+		if a == nil {
+			return b == nil
+		}
+		b, ok := b.(*MLDSA87Signature)
+		return ok && a.Equal(b)
 	case *PartitionSignature:
 		if a == nil {
 			return b == nil
@@ -1257,6 +1265,8 @@ func CopySignature(v Signature) Signature {
 	case *InternalSignature:
 		return v.Copy()
 	case *LegacyED25519Signature:
+		return v.Copy()
+	case *MLDSA87Signature:
 		return v.Copy()
 	case *PartitionSignature:
 		return v.Copy()

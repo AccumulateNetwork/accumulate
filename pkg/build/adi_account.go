@@ -151,6 +151,15 @@ func (b *KeyPageBuilder) GenerateKey(typ protocol.SignatureType, seedParts ...an
 		b.AddKey(addr)
 		return addr
 
+	case protocol.SignatureTypeMLDSA87:
+		addr, err := address.FromMLDSA87Seed(seed[:])
+		if err != nil {
+			b.errorf(errors.BadRequest, "generate key: %w", err)
+			return nil
+		}
+		b.AddKey(addr)
+		return addr
+
 	default:
 		b.errorf(errors.BadRequest, "generating %v keys is not supported", typ)
 		return nil

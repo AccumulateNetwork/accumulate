@@ -17,6 +17,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/merkle"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
+	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
 // Block implements [execute.Block].
@@ -90,6 +91,14 @@ type Block struct {
 	// by an anchor applied in THIS block (#4169 step 0c) — the case two-round
 	// staging exists for, and the count that says whether it is worth having.
 	dnAnchorsAtStart int64
+
+	// executorVersion is the executor version that applies to this block:
+	// what the whole-envelope signature type check (AIP-057) decides by.
+	// Every node must decide the same committed envelope the same way, so it
+	// is the block's version, never whatever this executor last loaded: a
+	// node collecting a block holds globals from the state it started with,
+	// not the state of the block it collects (#4659 review).
+	executorVersion protocol.ExecutorVersion
 }
 
 func (b *Block) Params() execute.BlockParams { return b.BlockParams }

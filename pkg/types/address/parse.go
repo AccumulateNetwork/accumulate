@@ -46,6 +46,9 @@ func Parse(s string) (Address, error) {
 		case "3":
 			b, err = parse2(s, sha256.Size, "AC3")
 			typ = protocol.SignatureTypeRsaSha256
+		case "4":
+			b, err = parse2(s, sha256.Size, "AC4")
+			typ = protocol.SignatureTypeMLDSA87
 		default:
 			err = fmt.Errorf("invalid AC version type")
 		}
@@ -68,6 +71,9 @@ func Parse(s string) (Address, error) {
 		case "3":
 			b, err = parse2(s, 0, "AS3")
 			typ = protocol.SignatureTypeRsaSha256
+		case "4":
+			b, err = parse2(s, protocol.MLDSA87SeedSize, "AS4")
+			typ = protocol.SignatureTypeMLDSA87
 		default:
 			return nil, errors.BadRequest.WithFormat("invalid AC address: %w", err)
 		}

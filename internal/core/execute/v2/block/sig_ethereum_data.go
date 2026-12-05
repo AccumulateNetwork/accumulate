@@ -66,6 +66,16 @@ func (x EthereumDataSignatureExecutor) check(batch *database.Batch, ctx *ethereu
 		return errors.BadRequest.WithFormat("invalid signature: expected EthereumDataSignature, got %v", ctx.signature.Type())
 	}
 
+	// From Starbase, the structural check of AIP-057 section 6.2 applies to
+	// every user signature, this one included, before verification and
+	// before any fee or fee exemption is computed
+	if ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() {
+		err := protocol.CheckUserSignatureStructure(ctx.sig)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+	}
+
 	// Verify the transaction is a WriteData transaction
 	writeData, ok := ctx.transaction.Body.(*protocol.WriteData)
 	if !ok {
@@ -194,7 +204,7 @@ func (EthereumDataSignatureExecutor) verifyCanPay(batch *database.Batch, ctx *et
 
 	// Check for errors, such as payload is too big
 	var err error
-	ctx.fee, err = ctx.GetActiveGlobals().Globals.FeeSchedule.ComputeSignatureFee(ctx.sig)
+	ctx.fee, err = ctx.GetActiveGlobals().Globals.FeeSchedule.ComputeSignatureFeeForVersion(ctx.sig, ctx.GetActiveGlobals().ExecutorVersion)
 	if err != nil {
 		return errors.UnknownError.Wrap(err)
 	}

@@ -2635,3 +2635,21 @@ statuses, a block that changes the validator set is not followed by the
 simulator's nodes, and a recorder is given no block (recordings made under the
 mode are incomplete). Not built: the real DAG per partition inside the
 simulator; the package-shaped criteria of #4142 part (a).
+
+### A joining node decides MLDSA87 envelopes by the pulled state's version (#4659)
+
+Before V2Starbase a block refuses an envelope that carries an MLDSA87
+signature as a whole, and staging does not take it in. A collecting node
+decides that by the executor version of the state it collects against, the
+pulled state at Q, which names the version of Q + 1 exactly; a block collected
+before any state says the version waits and is taken in at the settle. If
+Starbase activated on the partition between the first block the node collects
+and Q, a block before the activation is decided as Starbase although its peers
+decided it before Starbase, so an MLDSA87 envelope committed there that its
+peers refused can be held, if it is still undelivered at Q. Should a
+collecting node find the block the partition activated Starbase at (for
+example from the ActivateProtocolVersion entry in the pulled state) and decide
+each collected block by its own version?
+Current: every collected block at or before Q + 1 is decided by the version
+the pulled state at Q names; a divergence in that window is left to the root
+watch.

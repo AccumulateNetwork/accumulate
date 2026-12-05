@@ -44,8 +44,13 @@ ExecutorVersion:
     label: v2-canaveral
     description: activates the DAG-BFT consensus rules
 
-  VNext:
+  V2Starbase:
     value: 12
+    label: v2-starbase
+    description: enables ML-DSA-87 user signatures (AIP-057)
+
+  VNext:
+    value: 13
     description: is a placeholder for testing. DO NOT USE
 
 PartitionType:
@@ -140,6 +145,9 @@ SignatureType:
   EthereumData:
     value: 17
     description: validates embedded Ethereum signature in EthereumDataEntry for self-authenticating writes
+  MLDSA87:
+    value: 18
+    description: represents an ML-DSA-87 (FIPS 204) signature
 
 KeyPageOperationType:
   Unknown:

@@ -113,6 +113,12 @@ func (b *Block) classify(envelopes []*messaging.Envelope) *classified {
 	arrivals, streams := c.arrivals, c.streams
 
 	for i, env := range envelopes {
+		// An envelope the version refuses as a whole (AIP-057: an MLDSA87
+		// signature before V2Starbase) is staged no more than a malformed
+		// one; Process refuses it later as its own outcome.
+		if b.checkEnvelopeSignatureTypes(env) != nil {
+			continue
+		}
 		messages, err := env.Normalize()
 		if err != nil {
 			continue // a malformed envelope is its own outcome, later

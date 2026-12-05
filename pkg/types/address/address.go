@@ -134,6 +134,9 @@ func (p *PrivateKey) String() string {
 
 	case protocol.SignatureTypeRsaSha256:
 		return FormatAS3(p.Key)
+
+	case protocol.SignatureTypeMLDSA87:
+		return FormatAS4(p.Key)
 	}
 
 	//as a failsafe, just return the raw hex encoded bytes
@@ -172,6 +175,9 @@ func formatAddr(typ protocol.SignatureType, hash []byte) string {
 
 	case protocol.SignatureTypeRsaSha256:
 		return FormatAC3(hash)
+
+	case protocol.SignatureTypeMLDSA87:
+		return FormatAC4(hash)
 
 	case protocol.SignatureTypeReceipt,
 		protocol.SignatureTypePartition,

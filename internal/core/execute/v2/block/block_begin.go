@@ -31,6 +31,10 @@ func (x *Executor) Begin(params execute.BlockParams) (_ execute.Block, err error
 	block.positions = new(positionCache)
 	block.BlockParams = params
 	block.Executor = x
+	// The active globals are the state's as of the block before this one
+	// (loaded at start, at each block that changes them, and at a join's
+	// settle), so their version is this block's.
+	block.executorVersion = x.globals().Active.ExecutorVersion
 	// The batch a block executes in loads, on its first read, a section of
 	// the state tree a joined node has not loaded yet (executor spec, "Sync",
 	// §3a; #4485).

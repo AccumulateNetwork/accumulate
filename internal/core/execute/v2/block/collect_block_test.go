@@ -414,3 +414,90 @@ func TestSettleStaging_RefusesAStateThatIsNotTheBlock(t *testing.T) {
 	require.True(t, errors.Is(err, errors.Conflict), "got %v", err)
 	require.Contains(t, err.Error(), "BVN0", "the partition is named: block numbers collide across partitions")
 }
+
+// withMLDSA87 adds an MLDSA87 signature to an envelope: before V2Starbase the
+// whole envelope is refused, from V2Starbase it is not (AIP-057).
+func withMLDSA87(env *messaging.Envelope) *messaging.Envelope {
+	alice := protocol.AccountUrl("alice", "tokens")
+	ml := &protocol.MLDSA87Signature{Signer: alice, SignerVersion: 1, Timestamp: 1}
+	env.Messages = append(env.Messages, &messaging.SignatureMessage{Signature: ml, TxID: alice.WithTxID([32]byte{1})})
+	return env
+}
+
+// setStateVersion makes the simulated node's state name the executor version
+// the next block executes with, as ActivateProtocolVersion does.
+func (s *stagingSim) setStateVersion(v protocol.ExecutorVersion) {
+	s.t.Helper()
+	var system *protocol.SystemLedger
+	require.NoError(s.t, s.batch.Account(s.x.Describe.Ledger()).Main().GetAs(&system))
+	system.ExecutorVersion = v
+	require.NoError(s.t, s.batch.Account(system.Url).Main().Put(system))
+}
+
+// A node that starts from a pre-Starbase state and joins a network at
+// Starbase holds what its peers hold: envelopes with an MLDSA87 signature
+// are decided by the version of the blocks it collects, not by the globals
+// it loaded from the state it started with (#4659 review). One block is
+// collected before the pull, when no state says the version, and one after.
+func TestCollectBlock_JoinerFromPreStarbaseStateHoldsWhatAStarbasePeerHolds(t *testing.T) {
+	s := newStagingSim(t, 6)
+	s.setStateVersion(protocol.ExecutorVersionV2Starbase)
+	j := newJoiner(t, s)
+	old := *s.x.globals()
+	old.Active.ExecutorVersion = protocol.ExecutorVersionV2Canaveral
+	j.x.globalsPtr.Store(&old)
+
+	// Block 1: a package with an MLDSA87 signature in its envelope. The
+	// Starbase peer holds it; the joining node's store says nothing yet.
+	env1 := withMLDSA87(s.packageEnvelope(0, 2, 3))
+	s.packageArrives(0, 2, 3)
+	out1 := j.collect(t, 1, env1)
+
+	// Block 2: the anchor lands and the peer runs 1..3.
+	s.newBlock()
+	s.anchorExecutes(3, s.rootAt(3))
+	require.Equal(t, []uint64{1, 2, 3}, s.run())
+	s.newBlock()
+
+	// The pull brings the state at block 2, which says Starbase; block 3
+	// carries a second such package and is collected against it.
+	j.pull(t)
+	env3 := withMLDSA87(s.packageEnvelope(3, 5, 6))
+	s.packageArrives(3, 5, 6)
+	out3 := j.collect(t, 3, env3)
+	s.newBlock()
+
+	j.pull(t)
+	j.settle(t, 3)
+	requireStagingEqual(t, s.x.staging(), j.x.staging())
+
+	require.Equal(t, 1, out1.Deferred, "no state said the version: the block waited, it was not dropped")
+	require.Zero(t, out3.Deferred)
+	require.Equal(t, 3, out3.Held, "the Starbase package is held; block 1's entries were delivered by the state")
+}
+
+// A block collected before any state says the version is decided at the
+// settle, by the version the pulled state names. On a network still before
+// Starbase the peers refused the MLDSA87 envelope as a whole, proof and all,
+// and so does the joining node, whatever its own globals say.
+func TestSettleStaging_DecidesDeferredEnvelopesByThePulledVersion(t *testing.T) {
+	s := newStagingSim(t, 6)
+	s.setStateVersion(protocol.ExecutorVersionV2Canaveral)
+	j := newJoiner(t, s) // globals at the latest version
+
+	// Block 1: a refused package (1..3) and an ordinary one (4..6). The peer
+	// takes in only the ordinary one.
+	refused := withMLDSA87(s.packageEnvelope(0, 2, 3))
+	plain := s.packageEnvelope(3, 5, 6)
+	s.packageArrives(3, 5, 6)
+	out := j.collect(t, 1, refused, plain)
+	s.newBlock()
+
+	j.pull(t)
+	j.settle(t, 1)
+	requireStagingEqual(t, s.x.staging(), j.x.staging())
+	require.Equal(t, 1, out.Deferred, "no state said the version: the block waited")
+	tx := j.x.staging().Begin()
+	defer tx.Discard()
+	require.Equal(t, 3, tx.Status(s.str.id()).Held, "only the ordinary package is held")
+}

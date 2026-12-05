@@ -64,6 +64,12 @@ type Executor struct {
 	isValidator        bool
 	isGenesis          bool
 	mainDispatcher     Dispatcher
+
+	// collectDeferred is the committed blocks, in order, a collecting node
+	// has not taken into staging yet because no state it had said which
+	// executor version decides their envelopes (CollectBlock).
+	collectDeferredMu sync.Mutex
+	collectDeferred   []deferredCollect
 }
 
 // synthCache is the producer's synthetic/anchor cache: the one the node

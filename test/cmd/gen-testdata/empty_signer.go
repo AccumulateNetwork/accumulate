@@ -47,6 +47,8 @@ func (l *EmptySigner) SetPublicKey(sig protocol.Signature) error {
 		sig.PublicKey = l.PubKey
 	case *protocol.ETHSignature:
 		sig.PublicKey = l.PubKey
+	case *protocol.MLDSA87Signature:
+		sig.PublicKey = l.PubKey
 	case *protocol.DelegatedSignature:
 		//do nothing
 	default:

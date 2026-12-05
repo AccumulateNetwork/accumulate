@@ -33,6 +33,11 @@ type CollectedBlock struct {
 	// sorts streams. A joining node's gap is an entry it did not hold, and
 	// the reason says whether its peers did (#4432).
 	Streams []CollectedStream
+
+	// Deferred is, when the block was not taken in yet, how many collected
+	// blocks wait for a state that says which executor version decides their
+	// envelopes; they are taken in, in order, once one does.
+	Deferred int
 }
 
 // A CollectedStream is what a collected block brought on one stream.

@@ -107,6 +107,11 @@ func (d *bundle) markSignaturePending(txn *protocol.Transaction, auth *url.URL) 
 
 // Process processes a message bundle.
 func (b *Block) Process(envelope *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+	err := b.checkEnvelopeSignatureTypes(envelope)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	messages, err := envelope.Normalize()
 	if err != nil {
 		return nil, errors.UnknownError.Wrap(err)

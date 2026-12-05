@@ -155,8 +155,11 @@ const ExecutorVersionV2Kourou ExecutorVersion = 10
 // ExecutorVersionV2Canaveral activates the DAG-BFT consensus rules.
 const ExecutorVersionV2Canaveral ExecutorVersion = 11
 
+// ExecutorVersionV2Starbase enables ML-DSA-87 user signatures (AIP-057).
+const ExecutorVersionV2Starbase ExecutorVersion = 12
+
 // ExecutorVersionVNext is a placeholder for testing. DO NOT USE.
-const ExecutorVersionVNext ExecutorVersion = 12
+const ExecutorVersionVNext ExecutorVersion = 13
 
 // KeyPageOperationTypeUnknown is used when the key page operation is not known.
 const KeyPageOperationTypeUnknown KeyPageOperationType = 0
@@ -265,6 +268,9 @@ const SignatureTypeTypedData SignatureType = 16
 
 // SignatureTypeEthereumData validates embedded Ethereum signature in EthereumDataEntry for self-authenticating writes.
 const SignatureTypeEthereumData SignatureType = 17
+
+// SignatureTypeMLDSA87 represents an ML-DSA-87 (FIPS 204) signature.
+const SignatureTypeMLDSA87 SignatureType = 18
 
 // TransactionMaxUser is the highest number reserved for user transactions.
 const TransactionMaxUser TransactionMax = 48
@@ -839,7 +845,7 @@ func (v ExecutorVersion) GetEnumValue() uint64 { return uint64(v) }
 func (v *ExecutorVersion) SetEnumValue(id uint64) bool {
 	u := ExecutorVersion(id)
 	switch u {
-	case ExecutorVersionV1, ExecutorVersionV1SignatureAnchoring, ExecutorVersionV1DoubleHashEntries, ExecutorVersionV1Halt, ExecutorVersionV2, ExecutorVersionV2Baikonur, ExecutorVersionV2Vandenberg, ExecutorVersionV2Jiuquan, ExecutorVersionV2Tanegashima, ExecutorVersionV2Kourou, ExecutorVersionV2Canaveral, ExecutorVersionVNext:
+	case ExecutorVersionV1, ExecutorVersionV1SignatureAnchoring, ExecutorVersionV1DoubleHashEntries, ExecutorVersionV1Halt, ExecutorVersionV2, ExecutorVersionV2Baikonur, ExecutorVersionV2Vandenberg, ExecutorVersionV2Jiuquan, ExecutorVersionV2Tanegashima, ExecutorVersionV2Kourou, ExecutorVersionV2Canaveral, ExecutorVersionV2Starbase, ExecutorVersionVNext:
 		*v = u
 		return true
 	}
@@ -871,6 +877,8 @@ func (v ExecutorVersion) String() string {
 		return "v2-kourou"
 	case ExecutorVersionV2Canaveral:
 		return "v2-canaveral"
+	case ExecutorVersionV2Starbase:
+		return "v2-starbase"
 	case ExecutorVersionVNext:
 		return "vnext"
 	}
@@ -920,6 +928,10 @@ func ExecutorVersionByName(name string) (ExecutorVersion, bool) {
 		return ExecutorVersionV2Canaveral, true
 	case "v2-canaveral":
 		return ExecutorVersionV2Canaveral, true
+	case "v2starbase":
+		return ExecutorVersionV2Starbase, true
+	case "v2-starbase":
+		return ExecutorVersionV2Starbase, true
 	case "vnext":
 		return ExecutorVersionVNext, true
 	}
@@ -1226,7 +1238,7 @@ func (v SignatureType) GetEnumValue() uint64 { return uint64(v) }
 func (v *SignatureType) SetEnumValue(id uint64) bool {
 	u := SignatureType(id)
 	switch u {
-	case SignatureTypeUnknown, SignatureTypeLegacyED25519, SignatureTypeED25519, SignatureTypeRCD1, SignatureTypeReceipt, SignatureTypePartition, SignatureTypeSet, SignatureTypeRemote, SignatureTypeBTC, SignatureTypeBTCLegacy, SignatureTypeETH, SignatureTypeDelegated, SignatureTypeInternal, SignatureTypeAuthority, SignatureTypeRsaSha256, SignatureTypeEcdsaSha256, SignatureTypeTypedData, SignatureTypeEthereumData:
+	case SignatureTypeUnknown, SignatureTypeLegacyED25519, SignatureTypeED25519, SignatureTypeRCD1, SignatureTypeReceipt, SignatureTypePartition, SignatureTypeSet, SignatureTypeRemote, SignatureTypeBTC, SignatureTypeBTCLegacy, SignatureTypeETH, SignatureTypeDelegated, SignatureTypeInternal, SignatureTypeAuthority, SignatureTypeRsaSha256, SignatureTypeEcdsaSha256, SignatureTypeTypedData, SignatureTypeEthereumData, SignatureTypeMLDSA87:
 		*v = u
 		return true
 	}
@@ -1272,6 +1284,8 @@ func (v SignatureType) String() string {
 		return "typedData"
 	case SignatureTypeEthereumData:
 		return "ethereumData"
+	case SignatureTypeMLDSA87:
+		return "mldsa87"
 	}
 	return fmt.Sprintf("SignatureType:%d", v)
 }
@@ -1317,6 +1331,8 @@ func SignatureTypeByName(name string) (SignatureType, bool) {
 		return SignatureTypeTypedData, true
 	case "ethereumdata":
 		return SignatureTypeEthereumData, true
+	case "mldsa87":
+		return SignatureTypeMLDSA87, true
 	}
 	return 0, false
 }
