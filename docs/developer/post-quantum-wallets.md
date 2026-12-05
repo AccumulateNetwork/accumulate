@@ -221,7 +221,8 @@ them with values taken from the reference wallet.
 
 `seed = PBKDF2-HMAC-SHA512(password = NFKD(mnemonic), salt = "mnemonic" ||
 NFKD(passphrase), iterations = 2048, length = 64)` (BIP-39). Validate the
-mnemonic checksum against the BIP-39 English word list before use.
+mnemonic checksum against the BIP-39 English word list before use (section
+4.4).
 
 - The reference wallet creates 24-word mnemonics (256 bits of entropy) by
   default and always uses an empty passphrase. A wallet SHOULD create
@@ -316,6 +317,28 @@ AC4          AC4W9pqXwdqu2cjNKjiVbZRv8GZP9gu2gzEqfAqAGxmqVW2VcYpL
 lite         acc://42318ae5f906f3b54e12263685f6481ccf99a5e33eb5856f
 ```
 
+### 4.4 Libraries
+
+No specific package is recommended. What each part needs:
+
+- BIP-39: PBKDF2-HMAC-SHA512 and NFKD normalization, and the English word
+  list of the BIP-39 specification (`bip-0039/english.txt` in the
+  bitcoin/bips repository) to validate checksums and create mnemonics.
+- HMAC-SHA512 and SHA-256 for every derivation and key hash; Ed25519
+  (RFC 8032, key from a 32-byte seed) for `ed25519` and `rcd1`.
+- secp256k1 point multiplication (compressed and uncompressed public keys,
+  arithmetic modulo the group order) for BIP-32: needed for `eth` and `btc`
+  (and the `rcd1` tree) only.
+- Keccak-256 (the original Keccak padding, not FIPS 202 SHA3-256) for the
+  `eth` key hash only; RIPEMD-160 for the `btc` key hash only.
+- ML-DSA-87: FIPS 204 final, pure mode with a context parameter, key
+  generation from the 32-byte seed `xi`, hedged signing (section 1.2, 12).
+- SLH-DSA: FIPS 205 final with the SLH-DSA-SHAKE-256s parameter set, pure
+  mode with a context parameter, hedged signing with a 32-byte `addrnd`, and
+  key generation from three caller-supplied 32-byte seeds (`SK.seed`,
+  `SK.prf`, `PK.seed`), which is also how an import recomputes `PK.root`
+  (section 5.2).
+
 ## 5. Key generation and storage
 
 ### 5.1 ML-DSA-87
@@ -333,8 +356,9 @@ lite         acc://42318ae5f906f3b54e12263685f6481ccf99a5e33eb5856f
 - Private key (128 bytes) = `SK.seed || SK.prf || PK.seed || PK.root`.
   Public key (64 bytes) = `PK.seed || PK.root`. Vector `keytext-slhdsa-0`
   (seeds = bytes `00 01 .. 5f`).
-- Import: recompute `PK.root` from the three seeds and reject the key if it
-  differs. Vector `keytext-slhdsa-bad-root`; the reference error is
+- Import: recompute `PK.root` from the three seeds (`slh_keygen` with
+  `SK.seed`, `SK.prf`, `PK.seed` = bytes 0..95 of the key; library needs in
+  section 4.4) and reject the key if it differs from bytes 96..127. Vector `keytext-slhdsa-bad-root`; the reference error is
   `invalid SLH-DSA-SHAKE-256s private key: PK.root does not match the seeds`.
 - Back up the 128-byte key (or its `AS5` text) separately from the mnemonic.
 - A key may produce up to 2^64 signatures and is stateless: restoring it or
@@ -395,10 +419,19 @@ Check each step against `protocol/testdata/mldsa87-vectors.json` and
    example `acc://alice.acme/book/1`, or the lite identity URL),
    `SignerVersion` (the page version), `Timestamp`, and optionally `Vote`
    (omit for accept), `Memo`, `Data`. `Timestamp` is required when the
-   signature initiates; it is a per-key nonce and follows the same rule as
-   for Ed25519 signatures today (use milliseconds since the epoch, increasing
-   per key). The signing-chain vectors use `Timestamp` = 1 and the fee
-   vectors a 6-byte value; any value is valid for the encoding.
+   signature initiates. It is a per-key nonce, as for Ed25519 today: a
+   non-zero `Timestamp` MUST be greater than the key entry's `lastUsedOn`
+   (shown in the key page's entry when you query the page; a lite identity
+   tracks it the same way), or the signature fails with `badTimestamp`
+   (`invalid timestamp: have <lastUsedOn>, got <timestamp>`); each accepted
+   signature sets `lastUsedOn` to its timestamp. In production, use the
+   current time in milliseconds since the epoch (the form of the AIP-057
+   7.2 examples) and, if that is not greater than `lastUsedOn`, use
+   `lastUsedOn + 1`. The inputs of each vector case are in its
+   `signatureJSON`: `signer`, `signerVersion` and `timestamp` of the key
+   signature (`acc://alice.acme/book/1`, 1 and 1 in every case), with the
+   delegators in the enclosing `delegated` layers; the fee vectors take
+   theirs from `feeTemplate`.
 2. Delegation: if the key signs through delegate books, wrap the key
    signature in one `DelegatedSignature` per layer, innermost first, each
    with its `Delegator` (the delegating page URL). At most 20 layers. The
@@ -488,14 +521,17 @@ the tag is one byte equal to the field number.
   `NewKeyHash`) is `bytes` and carries a length prefix (`01 20 <32>`);
 - a nested object, an embedded object or a union member (signature,
   transaction body, key page operation, account):
-  `uvarint(length) || its encoding`;
+  `uvarint(length) || its encoding`. An embedded object is a group of
+  fields that one type includes from another (for example `KeyBook` includes
+  `AccountAuth`). In binary it is one field of the including type, holding
+  the embedded type's own encoding, and it is always written, even when
+  empty (`04 00`). In JSON its fields appear directly in the including
+  object, without a wrapper key;
 - a repeatable field: the field repeated, once per element, each with its
   own tag (a repeated nested object is length-prefixed each time).
 
 A union member (signature, transaction body, key page operation, account)
-always starts with field 1, its type as an enum. `uvarint` is unsigned
-LEB128 (7 bits per byte, low group first, high bit set on every byte but the
-last).
+always starts with field 1, its type as an enum.
 
 `uvarint` is unsigned LEB128 (7 bits per byte, low group first, high bit set
 on every byte but the last). Zero values (0, empty, all-zero hash) are
@@ -532,9 +568,36 @@ slhdsaShake256s:  01 13 | 02 40 <64>      | 03 e0 e8 01 <29792> | 04 17 <23> | 0
 `two delegation layers` vector starts `01 0b 02 95 39 01 0b ...` for
 ML-DSA-87.
 
-Transaction: field 1 header, field 2 body, both length-prefixed. Header
-field 1 Principal (url), field 2 Initiator (hash). Vector `transaction`
-fields.
+`Transaction`: field 1 `Header` (nested object), field 2 `Body` (union
+member). `TransactionHeader` (JSON `header`):
+
+| Field | Name | Type | JSON |
+| --- | --- | --- | --- |
+| 1 | Principal | url | `principal` |
+| 2 | Initiator | hash | `initiator` |
+| 3 | Memo | string | `memo` |
+| 4 | Metadata | bytes | `metadata` |
+| 5 to 8 | Expire, HoldUntil, Authorities, HashLock | optional, not used by the vectors | |
+
+`SendTokens` body (transaction type `sendTokens` = 3; JSON `type`
+`sendTokens`): field 1 Type, field 2 `Hash` (hash, optional), field 3
+`Meta` (optional), field 4 `To` (repeated nested `TokenRecipient`; JSON
+`to`). `TokenRecipient`: field 1 `Url` (url; JSON `url`), field 2 `Amount`
+(a non-negative big integer, encoded as `bytes` holding its minimal
+big-endian form; JSON `amount`, a decimal string).
+
+The `transaction` of every case in `mldsa87-vectors.json` and
+`slhdsa-shake256s-vectors.json` is, with `[ ... ]` the length-prefixed
+content of the field before it:
+
+```
+01 3a [ 01 17 "acc://alice.acme/tokens" | 02 <Initiator, 32 bytes = H_md> ]
+02 1e [ 01 03 | 04 1a [ 01 15 "acc://bob.acme/tokens" | 02 01 01 ] ]
+```
+
+that is, principal `acc://alice.acme/tokens`, `Initiator = H_md` of the case,
+and a `sendTokens` of amount 1 to `acc://bob.acme/tokens`. `H_tx` hashes the
+header and body bytes inside the two outer fields (section 7, step 4).
 
 JSON follows `ed25519`: `{"type": "mldsa87", "publicKey": "<hex>",
 "signature": "<hex>", "signer": "acc://...", "signerVersion": 1,
@@ -571,9 +634,17 @@ Key page operations (`KeyPageOperationType`; JSON `type`):
 Field 1 of every operation is its type. (`updateAllowed` = 5 is unchanged and
 not needed here.)
 
-`KeySpecParams` (a key page entry as given in an operation; JSON `entry`,
-`oldEntry`, `newEntry`): field 1 `KeyHash` (bytes; JSON `keyHash`, hex),
-field 2 `Delegate` (url, optional; JSON `delegate`).
+`KeySpecParams` (a key page entry as given in an operation): field 1
+`KeyHash` (bytes), field 2 `Delegate` (url, optional).
+
+JSON field names: `UpdateKeyPage`: `type`, `operation` (array).
+`UpdateKey`: `type`, `newKeyHash` (hex). Operations: `type` (`update`,
+`remove`, `add`, `setThreshold`, `setRejectThreshold`,
+`setResponseThreshold`, `setSignaturePolicy`); `entry` (add, remove);
+`oldEntry` and `newEntry` (update); `threshold` (the three threshold
+operations); `accepted` and `required` (setSignaturePolicy, arrays of family
+names). `KeySpecParams`: `keyHash` (hex), `delegate` (URL). Zero and empty
+values are omitted from JSON as from binary.
 
 Byte layout of the vectors:
 
@@ -605,9 +676,9 @@ example: `{"type": "updateKeyPage", "operation": [{"type": "add", "entry":
 | 6 | AcceptedFamilies | SignatureFamily, repeated | `acceptedFamilies` |
 | 7 | RequiredFamilies | SignatureFamily, repeated | `requiredFamilies` |
 
-`AccountAuth`: field 1 `Authorities`, repeated nested `AuthorityEntry` (JSON
-`authorities`). `AuthorityEntry`: field 1 `Url` (url), field 2 `Disabled`
-(bool). That is why `enc-keybook-policy` nests twice:
+`AccountAuth` (embedded, section 8.1): field 1 `Authorities`, repeated
+nested `AuthorityEntry` (JSON `authorities`). `AuthorityEntry`: field 1
+`Url` (url; JSON `url`), field 2 `Disabled` (bool; JSON `disabled`). That is why `enc-keybook-policy` nests twice:
 
 ```
 01 0a | 02 15 "acc://alice.acme/book" | 04 19 [ 01 17 [ 01 15 "acc://alice.acme/book" ] ] | 05 01 | 06 05 | 06 06 | 07 05 | 07 06
@@ -810,6 +881,7 @@ Before submitting on a book with a policy (or a policy change):
 | badRequest (400) | `missing initiator` | Header `Initiator` is zero. |
 | notAllowed (405) | `<transaction ID> has not been initiated` | A vote reached a transaction that no signature initiated: `Initiator` did not equal the initiating signature's `H_md` (section 7). |
 | badTimestamp (412) | `initial signature does not have a timestamp` | Initiator without `Timestamp`. |
+| badTimestamp (412) | `invalid timestamp: have <lastUsedOn>, got <timestamp>` | `Timestamp` not greater than the key entry's `lastUsedOn` (section 7, step 1). |
 | insufficientCredits (402) | `... has insufficient credits: have X, want Y` | Signer cannot pay; see section 9.3. |
 | unauthorized (403) | `<page> cannot sign with family <f>: <book> does not accept it` | Policy refuses the family. |
 | unauthorized (403) | `<page> cannot sign with <type>: the signature type has no family and <book> has a signature policy` | Type without a family on a policy book. |
