@@ -340,7 +340,7 @@
     }
   ],
   "feeTemplate": {
-    "note": "Every fee row builds its innermost key signature from these fields; publicKey and signature are filled with keyAndSignatureFill to their exact lengths (Ed25519: 32 and 64 bytes), memo with memoLength copies of memoFill (ASCII) and data with dataLength copies of dataFill. Delegators are applied inner first. Signatures need not verify: S, V, chunks and fee depend only on the encoding.",
+    "note": "Every fee row builds its innermost key signature from these fields; publicKey and signature are filled with keyAndSignatureFill to their exact lengths (Ed25519: 32 and 64 bytes), memo with memoLength copies of the ASCII character memoFill, and data with dataLength copies of the byte dataFill. keyAndSignatureFill and dataFill are hexadecimal byte values (00 and 64, the byte of ASCII d). Delegators are applied inner first. Signatures need not verify: S, V, chunks and fee depend only on the encoding.",
     "signer": "acc://alice.acme/book/1",
     "signerVersion": 1,
     "timestamp": 1764547200000,
@@ -1391,6 +1391,73 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": "enc-update-key-page-add-delegate",
+      "description": "UpdateKeyPage body: AddKey with the key hash of keytext-mldsa87-0 and delegate acc://bob.acme/book",
+      "kind": "transactionBody",
+      "binary": "010f023b01030237012091dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd02136163633a2f2f626f622e61636d652f626f6f6b",
+      "binarySha256": "17eb53a3de5312548b56ad9951afe5df34dee50dd52e12870be54547415e39e8",
+      "json": {
+        "type": "updateKeyPage",
+        "operation": [
+          {
+            "type": "add",
+            "entry": {
+              "keyHash": "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd",
+              "delegate": "acc://bob.acme/book"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "enc-update-key-page-update",
+      "description": "UpdateKeyPage body: update (old entry the Ed25519 key hash of derive-ed25519-0, new entry the ML-DSA-87 key hash of keytext-mldsa87-0); the rotation path on a book with a policy",
+      "kind": "transactionBody",
+      "binary": "010f024a010102220120081a2c120834760ccf108bb296b4559bf4cef22023d3da50715323a0270d1d470322012091dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd",
+      "binarySha256": "657be37bef4c98cb017e2f00a23147f8f3c278605672dcbca9aa94abf8045d28",
+      "json": {
+        "type": "updateKeyPage",
+        "operation": [
+          {
+            "type": "update",
+            "oldEntry": {
+              "keyHash": "081a2c120834760ccf108bb296b4559bf4cef22023d3da50715323a0270d1d47"
+            },
+            "newEntry": {
+              "keyHash": "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "enc-update-key-page-set-threshold",
+      "description": "UpdateKeyPage body: setThreshold 2",
+      "kind": "transactionBody",
+      "binary": "010f020401040202",
+      "binarySha256": "9480cc1644bdce5f161de7b0326af34d1be91d98a7240854c5652909210e0af6",
+      "json": {
+        "type": "updateKeyPage",
+        "operation": [
+          {
+            "type": "setThreshold",
+            "threshold": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "enc-update-key",
+      "description": "UpdateKey body with the ML-DSA-87 key hash of keytext-mldsa87-0; refused on a page of a book with a policy",
+      "kind": "transactionBody",
+      "binary": "0116022091dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd",
+      "binarySha256": "762f12d066b010daadf093eb4b2ca29c69cdc15762502b18a82e5aeaea5cfede",
+      "json": {
+        "type": "updateKey",
+        "newKeyHash": "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd"
       }
     },
     {

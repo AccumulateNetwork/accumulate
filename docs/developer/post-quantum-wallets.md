@@ -261,12 +261,26 @@ Per key type, the derived 32-byte `k` is used as follows:
 
 - `ed25519`: `k` is the Ed25519 seed (RFC 8032); public key 32 bytes.
 - `mldsa87`: `k` is `xi`, the input of FIPS 204 `ML-DSA.KeyGen_internal`.
-- `eth`: `k` is the secp256k1 private key; public key 65-byte uncompressed;
-  key hash = the 20-byte Ethereum address (last 20 bytes of Keccak-256 of the
-  public key without its `0x04` byte); text `0x` + lowercase hex.
+- `eth`: `k` is the secp256k1 private key; public key 65-byte uncompressed.
 - `btc`: `k` is the secp256k1 private key; public key 33-byte compressed.
-- `rcd1`: `k` from the secp256k1 tree is used as an Ed25519 seed. (The
-  reference wallet selects the ed25519 scheme only for coin type 281.)
+- `rcd1`: `k` from the secp256k1 tree is used as an Ed25519 seed; public key
+  32 bytes. (The reference wallet selects the ed25519 scheme only for coin
+  type 281.)
+
+Key hashes and text of the classical types. These are existing formats,
+unchanged by the post-quantum AIPs; they are given so that every field of
+the `derive-*` vectors can be checked. `B58` is Base58 (Bitcoin alphabet) and
+`chk(x) = SHA-256(SHA-256(x))[0:4]`.
+
+| Type | Key hash | Public text (`publicKeyText`) | Private text (`privateKeyText`) |
+| --- | --- | --- | --- |
+| `ed25519` | SHA-256(pk) | `AC1` + B58(h \|\| chk("AC1" \|\| h)) | `AS1` + B58(seed \|\| chk("AS1" \|\| seed)) |
+| `eth` | Keccak-256(pk[1:65])[12:32] (20 bytes, the Ethereum address) | `0x` + lowercase hex(h) | lowercase hex(k) |
+| `btc` | RIPEMD-160(SHA-256(pk)) (20 bytes) | `BT` + B58(00 \|\| h \|\| chk(00 \|\| h)) | WIF, compressed, mainnet: B58(80 \|\| k \|\| 01 \|\| chk(80 \|\| k \|\| 01)) |
+| `rcd1` | SHA-256(SHA-256(01 \|\| pk)) (RCD-1 hash) | `FA` form: B58(5f b1 \|\| h \|\| chk(5f b1 \|\| h)) | `Fs` form: B58(64 78 \|\| seed \|\| chk(64 78 \|\| seed)) |
+
+The lite identity of every type is built from its key hash as in section
+6.2 (first 20 bytes).
 
 Rules:
 
@@ -383,7 +397,8 @@ Check each step against `protocol/testdata/mldsa87-vectors.json` and
    (omit for accept), `Memo`, `Data`. `Timestamp` is required when the
    signature initiates; it is a per-key nonce and follows the same rule as
    for Ed25519 signatures today (use milliseconds since the epoch, increasing
-   per key).
+   per key). The signing-chain vectors use `Timestamp` = 1 and the fee
+   vectors a 6-byte value; any value is valid for the encoding.
 2. Delegation: if the key signs through delegate books, wrap the key
    signature in one `DelegatedSignature` per layer, innermost first, each
    with its `Delegator` (the delegating page URL). At most 20 layers. The
@@ -395,8 +410,14 @@ Check each step against `protocol/testdata/mldsa87-vectors.json` and
 4. Transaction: if this signature initiates, set header `Initiator = H_md`
    now. Then `H_tx = SHA-256(SHA-256(header bytes) || SHA-256(body bytes))`,
    the existing transaction hash, as your wallet computes it for Ed25519.
-   Data bodies (`writeData`, `writeDataTo`) have their own existing body hash
-   rule; if you do not have it, stop and report.
+   This body rule holds for every body the vectors use (`sendTokens`,
+   `updateKeyPage`, `updateKey`). The write-data bodies (`writeData`,
+   `writeDataTo` and their synthetic and system forms) use a different body
+   hash, defined by `hashWriteData` in `protocol/transaction_hash.go` of the
+   reference implementation; it is out of scope here and no vector covers
+   it. If your wallet does not already implement it, stop and report. A body
+   whose encoding is exactly 64 bytes is rejected (`cannot process
+   transaction: body is 64 bytes long`).
 5. Signing hash: `M = SHA-256(H_md || H_tx)` (32 bytes).
 6. Sign, hedged: `ML-DSA.Sign(sk, M, ctx = "accumulate/sig/v1")` or
    `slh_sign(SK, M, ctx = "accumulate/sig/slhdsa/v1", addrnd = 32 fresh
@@ -412,10 +433,16 @@ Check each step against `protocol/testdata/mldsa87-vectors.json` and
 9. Submit the transaction and signature as your wallet does today
    (v3 `submit`).
 
-The vector signatures are deterministic (`rnd` or `addrnd` fixed) so that
-they can be compared. Use a deterministic entry point only in tests, to check
-step 6 against `signature`; production code calls the hedged entry point and
-checks itself with step 7.
+The vector signatures are deterministic so that they can be compared:
+ML-DSA-87 signatures use `rnd` = 32 zero bytes (the FIPS 204 deterministic
+variant), and SLH-DSA signatures use `addrnd = PK.seed` (the FIPS 205
+deterministic variant). This holds for every signature in
+`mldsa87-vectors.json`, `slhdsa-shake256s-vectors.json` and
+`pq-wallet-vectors.json`, including `neg-mldsa87-hashmldsa`. Use a
+deterministic entry point only in tests, to check step 6 against
+`signature`. Production signing is hedged (fresh random `rnd` or `addrnd`
+for every signature), so its signatures differ from the vectors; production
+code checks itself with step 7.
 
 Plain initiator only. The Merkle initiator hash is not defined for these
 types; the reference client fails a Merkle request with `mldsa87 signatures
@@ -449,14 +476,26 @@ second fee.
 ### 8.1 Field encoding
 
 Every object is a sequence of fields in ascending field number. Each field is
-`uvarint(field number)` followed by the value:
+`uvarint(field number)` followed by the value. Field numbers are 1 to 32, so
+the tag is one byte equal to the field number.
 
 - `uint`, `enum`: `uvarint(value)`;
+- `bool`: `uvarint(1)` for true (false is the zero value and is omitted);
 - `bytes`, `string`, `url`: `uvarint(length) || bytes` (a URL as its text,
   for example `acc://alice.acme/book/1`);
-- `hash`: 32 raw bytes, no length;
-- a nested object or union member: `uvarint(length) || its encoding`;
-- a repeatable field: the field repeated, once per element.
+- `hash`: 32 raw bytes, no length. Only fields typed `hash` in the tables
+  below use this form; a key hash in a key page entry (`KeyHash`,
+  `NewKeyHash`) is `bytes` and carries a length prefix (`01 20 <32>`);
+- a nested object, an embedded object or a union member (signature,
+  transaction body, key page operation, account):
+  `uvarint(length) || its encoding`;
+- a repeatable field: the field repeated, once per element, each with its
+  own tag (a repeated nested object is length-prefixed each time).
+
+A union member (signature, transaction body, key page operation, account)
+always starts with field 1, its type as an enum. `uvarint` is unsigned
+LEB128 (7 bits per byte, low group first, high bit set on every byte but the
+last).
 
 `uvarint` is unsigned LEB128 (7 bits per byte, low group first, high bit set
 on every byte but the last). Zero values (0, empty, all-zero hash) are
@@ -504,34 +543,82 @@ JSON follows `ed25519`: `{"type": "mldsa87", "publicKey": "<hex>",
 "delegated", "signature": {...}, "delegator": "acc://..."}` for a layer. An
 SLH-DSA signature is about 60 KB in hexadecimal JSON.
 
-### 8.3 Key book policy
+### 8.3 Key page transactions and key book policy
 
-`SetSignaturePolicy` key page operation (`KeyPageOperationType` 8), inside
-`UpdateKeyPage` (transaction type `updateKeyPage`, value 15):
+Transaction bodies (JSON `type` in brackets):
 
-| Field | Name | Type |
-| --- | --- | --- |
-| 1 | Type | enum, 8 |
-| 2 | Accepted | SignatureFamily, repeated |
-| 3 | Required | SignatureFamily, repeated |
+| Body | Field | Name | Type |
+| --- | --- | --- | --- |
+| `UpdateKeyPage` [`updateKeyPage`] | 1 | Type | enum, 15 |
+| | 2 | Operation | key page operation (union), repeated |
+| `UpdateKey` [`updateKey`] | 1 | Type | enum, 22 |
+| | 2 | NewKeyHash | bytes |
+
+Key page operations (`KeyPageOperationType`; JSON `type`):
+
+| Operation | Field | Name | Type |
+| --- | --- | --- | --- |
+| `update` = 1 (`UpdateKeyOperation`) | 2 | OldEntry | KeySpecParams |
+| | 3 | NewEntry | KeySpecParams |
+| `remove` = 2 (`RemoveKeyOperation`) | 2 | Entry | KeySpecParams |
+| `add` = 3 (`AddKeyOperation`) | 2 | Entry | KeySpecParams |
+| `setThreshold` = 4 | 2 | Threshold | uint |
+| `setRejectThreshold` = 6 | 2 | Threshold | uint |
+| `setResponseThreshold` = 7 | 2 | Threshold | uint |
+| `setSignaturePolicy` = 8 | 2 | Accepted | SignatureFamily (enum), repeated |
+| | 3 | Required | SignatureFamily (enum), repeated |
+
+Field 1 of every operation is its type. (`updateAllowed` = 5 is unchanged and
+not needed here.)
+
+`KeySpecParams` (a key page entry as given in an operation; JSON `entry`,
+`oldEntry`, `newEntry`): field 1 `KeyHash` (bytes; JSON `keyHash`, hex),
+field 2 `Delegate` (url, optional; JSON `delegate`).
+
+Byte layout of the vectors:
 
 ```
-op {accepted, required} = {mldsa, slhdsa}:  01 08 02 05 02 06 03 05 03 06
-updateKeyPage with that op:                 01 0f 02 0a 01 08 02 05 02 06 03 05 03 06
-JSON: {"type": "setSignaturePolicy", "accepted": ["mldsa", "slhdsa"], "required": ["mldsa", "slhdsa"]}
+enc-update-key-page-add-mldsa87:   01 0f | 02 26 [ 01 03 | 02 22 [ 01 20 <key hash 32> ] ]
+enc-update-key-page-add-delegate:  01 0f | 02 3b [ 01 03 | 02 37 [ 01 20 <32> | 02 13 "acc://bob.acme/book" ] ]
+enc-update-key-page-update:        01 0f | 02 4a [ 01 01 | 02 22 [ 01 20 <old 32> ] | 03 22 [ 01 20 <new 32> ] ]
+enc-update-key-page-set-threshold: 01 0f | 02 04 [ 01 04 | 02 02 ]
+enc-set-signature-policy-op:       01 08 | 02 05 | 02 06 | 03 05 | 03 06
+enc-update-key-page-set-policy:    01 0f | 02 0a [ 01 08 02 05 02 06 03 05 03 06 ]
+enc-update-key-page-migrate:       01 0f | 02 04 [ 01 08 02 05 ] | 02 26 [ 01 02 | 02 22 [ 01 20 <32> ] ]
+enc-update-key:                    01 16 | 02 20 <key hash 32>
 ```
 
-`KeyBook` gains field 6 `AcceptedFamilies` and field 7 `RequiredFamilies`
-(repeated `SignatureFamily`; JSON `acceptedFamilies`, `requiredFamilies`).
-`AuthoritySignature` (votes, produced by the network, never by a wallet) gains
-field 9 `Families` (JSON `families`): show it to users as the families behind
-a vote.
+`[ ... ]` is the length-prefixed content of the field before it. JSON, for
+example: `{"type": "updateKeyPage", "operation": [{"type": "add", "entry":
+{"keyHash": "<hex>"}}]}` and `{"type": "setSignaturePolicy", "accepted":
+["mldsa", "slhdsa"], "required": ["mldsa", "slhdsa"]}`.
 
-Vectors: `enc-set-signature-policy-op`, `enc-update-key-page-set-policy`,
-`enc-update-key-page-add-mldsa87`, `enc-update-key-page-add-slhdsa`,
-`enc-update-key-page-migrate`, `enc-keybook-policy`,
-`enc-set-signature-policy-unordered` (decodes and re-encodes byte for byte;
-the transaction fails).
+`KeyBook` account (account type `keyBook` = 10; JSON `type` `keyBook`):
+
+| Field | Name | Type | JSON |
+| --- | --- | --- | --- |
+| 1 | Type | enum, 10 | `type` |
+| 2 | Url | url | `url` |
+| 3 | BookType | enum (`normal` = 0, omitted) | `bookType` |
+| 4 | AccountAuth | embedded object | its fields appear at the top level |
+| 5 | PageCount | uint | `pageCount` |
+| 6 | AcceptedFamilies | SignatureFamily, repeated | `acceptedFamilies` |
+| 7 | RequiredFamilies | SignatureFamily, repeated | `requiredFamilies` |
+
+`AccountAuth`: field 1 `Authorities`, repeated nested `AuthorityEntry` (JSON
+`authorities`). `AuthorityEntry`: field 1 `Url` (url), field 2 `Disabled`
+(bool). That is why `enc-keybook-policy` nests twice:
+
+```
+01 0a | 02 15 "acc://alice.acme/book" | 04 19 [ 01 17 [ 01 15 "acc://alice.acme/book" ] ] | 05 01 | 06 05 | 06 06 | 07 05 | 07 06
+```
+
+`AuthoritySignature` (votes, produced by the network, never by a wallet)
+gains field 9 `Families` (JSON `families`): show it to users as the families
+behind a vote.
+
+Vectors: every `enc-*` ID in section 13.3. `enc-set-signature-policy-unordered`
+decodes and re-encodes byte for byte; the transaction fails.
 
 ## 9. Limits and fees
 
@@ -555,6 +642,15 @@ For the signature as submitted (outer signature):
 A signature that fails is rejected as malformed with status `badRequest`
 (400) before verification and before any fee; it is not charged.
 
+Order in the reference executor (the first failure is the error reported):
+the envelope gate of section 2; then, per signature, the delegation walk
+(innermost key signature, `L <= 20`); the type gate; the structural check,
+which tests the public key length, then the signature length, then `V`;
+routing; cryptographic verification; the initiator rules; the signer (page
+version and key entry); the key book policy; and the fee. A wallet only
+needs to avoid producing any of these failures; the order matters only for
+which message is reported when several apply.
+
 ### 9.3 Fee
 
 ```
@@ -570,7 +666,9 @@ transaction fee - 1.
 Rows from the AIPs (vectors `fee-*`; template in `feeTemplate`: signer
 `acc://alice.acme/book/1`, version 1, 6-byte timestamp, `TransactionHash`
 set; delegators `acc://bob.acme/book/1` inner, `acc://carol.acme/book/1`
-outer):
+outer). In `feeTemplate`, `keyAndSignatureFill` and `dataFill` are hex byte
+values (`00`, and `64`, the byte of ASCII `d`); `memoFill` is the ASCII
+character `a`. Only the lengths affect `S`.
 
 | Case | S | V | Chunks | L | Fee units | Credits |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -579,13 +677,13 @@ outer):
 | mldsa87, one delegation | 7,322 | 103 | 29 | 1 | 30 | 0.30 |
 | mldsa87, two delegations | 7,352 | 133 | 29 | 2 | 31 | 0.31 |
 | mldsa87, 946-byte memo | 8,243 | 1,024 | 33 | 0 | 33 | 0.33 |
-| mldsa87, 947-byte memo | 8,244 | 1,025 | - | 0 | rejected | - |
+| mldsa87, 947-byte memo | 8,244 | 1,025 | 33 | 0 | rejected | - |
 | slhdsaShake256s, no memo | 29,931 | 75 | 117 | 0 | 117 | 1.17 |
 | slhdsaShake256s, 300-byte memo | 30,234 | 378 | 119 | 0 | 119 | 1.19 |
 | slhdsaShake256s, one delegation | 29,960 | 104 | 118 | 1 | 119 | 1.19 |
 | slhdsaShake256s, two delegations | 29,991 | 135 | 118 | 2 | 120 | 1.20 |
 | slhdsaShake256s, 946-byte memo | 30,880 | 1,024 | 121 | 0 | 121 | 1.21 |
-| slhdsaShake256s, 947-byte memo | 30,881 | 1,025 | - | 0 | rejected | - |
+| slhdsaShake256s, 947-byte memo | 30,881 | 1,025 | 121 | 0 | rejected | - |
 | ed25519, no memo | 169 | 169 | 1 | 0 | 1 | 0.01 |
 | ed25519, 300-byte memo | 472 | 472 | 2 | 0 | 2 | 0.02 |
 | ed25519, one delegation | 197 | 197 | 1 | 1 | 2 | 0.02 |
@@ -773,14 +871,25 @@ checked by verifying (step 7), and your deterministic test path by equality.
 
 ### 13.1 Algorithm (ACVP, NIST ACVP-Server at the commit recorded in the file)
 
-| ID | File | Checks |
+The ACVP files are excerpts of the NIST files with their field names
+unchanged. Every byte field (`seed`, `skSeed`, `skPrf`, `pkSeed`, `pk`, `sk`,
+`message`, `context`, `signature`, `additionalRandomness`) is uppercase hex;
+`context` is the context string as bytes. A wallet needs only the groups
+below. It does not need the SLH-DSA groups whose `signatureInterface` is
+`internal` (they test `slh_sign_internal` directly, which a wallet must not
+call), and it does not need to sign pre-hash messages, so the `hashAlg`
+field of pre-hash groups needs no OID mapping.
+
+| ID | File and group | Checks |
 | --- | --- | --- |
-| `acvp-mldsa87.json#keyGen` | acvp-mldsa87.json | ML-DSA-87 key generation from seed |
-| `acvp-mldsa87.json#sigGen` | acvp-mldsa87.json | external pure signing with context; preHash groups MUST NOT verify as pure |
-| `acvp-mldsa87.json#sigVer` | acvp-mldsa87.json | verification including invalid cases |
-| `acvp-slhdsa-shake256s.json#keyGen` | acvp-slhdsa-shake256s.json | SLH-DSA key generation from three seeds |
-| `acvp-slhdsa-shake256s.json#sigGen` | acvp-slhdsa-shake256s.json | pure signing, deterministic and with additional randomness |
-| `acvp-slhdsa-shake256s.json#sigVer` | acvp-slhdsa-shake256s.json | verification including invalid cases |
+| `acvp-mldsa87.json#keyGen` | `keyGen` | `ML-DSA.KeyGen_internal(seed)` gives `pk` |
+| `acvp-mldsa87.json#sigGen` | `sigGen`, `preHash` = `pure` (deterministic) | deterministic pure signing of `message` with `context` and `sk` gives `signature` (needs a library that loads the expanded `sk`; otherwise verify `signature` with `pk`) |
+| `acvp-mldsa87.json#sigGen-prehash` | `sigGen`, `preHash` = `preHash` | pure verification of `signature` over `message` with `context` MUST fail |
+| `acvp-mldsa87.json#sigVer` | `sigVer` (pure) | pure verification gives `testPassed` |
+| `acvp-slhdsa-shake256s.json#keyGen` | `keyGen` | `slh_keygen` from `skSeed`, `skPrf`, `pkSeed` gives `pk` and `sk` |
+| `acvp-slhdsa-shake256s.json#sigGen` | `sigGen`, external, `pure`, deterministic and not deterministic | pure signing of `message` with `context` gives `signature`; deterministic groups use `addrnd = PK.seed`, the others use `addrnd = additionalRandomness` (a library that cannot take a caller `addrnd` checks those by verification) |
+| `acvp-slhdsa-shake256s.json#sigGen-prehash` | `sigGen`, external, `preHash` | pure verification of `signature` over `message` with `context` MUST fail |
+| `acvp-slhdsa-shake256s.json#sigVer` | `sigVer`, external, `pure` | pure verification gives `testPassed` |
 
 ### 13.2 Protocol signing chain (existing files)
 
@@ -808,8 +917,8 @@ checked by verifying (step 7), and your deterministic test path by equality.
 | `derive-ed25519-0` | SLIP-10 ed25519, index 0': seed, public key, key hash, AC1, AS1, lite identity |
 | `derive-ed25519-1` | same, index 1' |
 | `derive-eth-0` | BIP-32 secp256k1 at `m/44'/60'/0'/0/0`: key, 65-byte public key, 20-byte hash, `0x` text, lite identity |
-| `derive-btc-0` | BIP-32 secp256k1 at `m/44'/0'/0'/0/0` |
-| `derive-rcd1-0` | secp256k1 tree at `m/44'/131'/0'/0/0`, result used as an Ed25519 seed |
+| `derive-btc-0` | BIP-32 secp256k1 at `m/44'/0'/0'/0/0`: key, 33-byte public key, RIPEMD-160 hash, `BT` and WIF text, lite identity |
+| `derive-rcd1-0` | secp256k1 tree at `m/44'/131'/0'/0/0`, result used as an Ed25519 seed: RCD-1 hash, `FA` and `Fs` text, lite identity |
 | `keytext-mldsa87-0` | seed 00..1f: public key, key hash, AC4, AS4, lite identity and token account |
 | `keytext-slhdsa-0` | seeds 00..5f: private key, public key, key hash, AC5, AS5, lite identity and token account |
 | `keytext-slhdsa-bad-root` | import with a wrong PK.root MUST fail; the AS5 text MUST NOT parse |
@@ -873,6 +982,10 @@ checked by verifying (step 7), and your deterministic test path by equality.
 | `enc-set-signature-policy-op` | the operation alone |
 | `enc-update-key-page-set-policy` | UpdateKeyPage with accepted = required = {mldsa, slhdsa} |
 | `enc-update-key-page-migrate` | setSignaturePolicy {mldsa} then remove of the Ed25519 key |
+| `enc-update-key-page-add-delegate` | add with a key hash and a delegate URL |
+| `enc-update-key-page-update` | update: old entry Ed25519 key hash, new entry ML-DSA-87 key hash |
+| `enc-update-key-page-set-threshold` | setThreshold 2 |
+| `enc-update-key` | UpdateKey body (refused on a policy book) |
 | `enc-keybook-policy` | KeyBook with both sets |
 | `enc-set-signature-policy-unordered` | out-of-order set round-trips; the transaction fails |
 
