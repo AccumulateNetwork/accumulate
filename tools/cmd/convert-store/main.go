@@ -124,11 +124,19 @@ type Result struct {
 	GenesisImports  int   // not held, named by a lite data account's main-chain entry before genesis
 	Marks           *MarkCheck
 	Repair          *MarkRepair
+	DataIndex       *DataIndexResult
 }
 
 func (r *Result) String() string {
 	return fmt.Sprintf("partition %s\n  source BPT root    %x\n  converted BPT root %x\n  snapshot %d bytes, %d messages\n  collect %v, restore %v\n",
-		r.Partition, r.SourceRoot, r.ConvertRoot, r.SnapshotSize, r.Messages, r.Collect.Round(time.Millisecond), r.Restore.Round(time.Millisecond)) + r.sidecarString() + r.factomString() + r.bptString() + r.repairString() + r.marksString() + fmt.Sprintf("  entries imported at genesis (the Factom entries) whose transactions mainnet never held: %d\n", r.GenesisImports) + fmt.Sprintf("  other messages named by a chain but not held: %d (listed in the .missing-messages file)\n", r.MissingMessages) + r.verifyString()
+		r.Partition, r.SourceRoot, r.ConvertRoot, r.SnapshotSize, r.Messages, r.Collect.Round(time.Millisecond), r.Restore.Round(time.Millisecond)) + r.sidecarString() + r.factomString() + r.bptString() + r.repairString() + r.dataIndexString() + r.marksString() + fmt.Sprintf("  entries imported at genesis (the Factom entries) whose transactions mainnet never held: %d\n", r.GenesisImports) + fmt.Sprintf("  other messages named by a chain but not held: %d (listed in the .missing-messages file)\n", r.MissingMessages) + r.verifyString()
+}
+
+func (r *Result) dataIndexString() string {
+	if r.DataIndex == nil {
+		return ""
+	}
+	return r.DataIndex.String()
 }
 
 func (r *Result) repairString() string {
@@ -289,6 +297,13 @@ func Convert(src, dst, snap string, partition *url.URL) (*Result, error) {
 	r.Repair, err = RepairMarks(ddb)
 	if err != nil {
 		return r, fmt.Errorf("repair mark points: %w", err)
+	}
+
+	// A snapshot carries no indexes, and restore rebuilds only the chains'
+	slog.Info("Writing data indexes")
+	r.DataIndex, err = WriteDataIndexes(sdb, ddb, partition, flag.Factom != "")
+	if err != nil {
+		return r, fmt.Errorf("write data indexes: %w", err)
 	}
 
 	b = ddb.Begin(false)

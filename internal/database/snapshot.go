@@ -1044,6 +1044,13 @@ func collectMessageHashesVia(a *Account, hashes *indexing.Bucket, opts *CollectO
 // at genesis (see [CollectOptions].CountGenesisImports): for the main chain
 // of a lite data account, the index of the partition's genesis entry;
 // otherwise 0.
+// GenesisImports returns how many of a lite data account's main-chain entries
+// were imported at genesis: those below the first of the run of the
+// partition's genesis entry. It is 0 for any other account or chain.
+func GenesisImports(a *Account, genesis [32]byte) (int64, error) {
+	return genesisImports(a, a.MainChain(), &CollectOptions{genesis: &genesis})
+}
+
 func genesisImports(a *Account, c *Chain2, opts *CollectOptions) (int64, error) {
 	if opts.genesis == nil || c.Name() != "main" {
 		return 0, nil
