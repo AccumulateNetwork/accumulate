@@ -127,10 +127,10 @@ func (s *FeeSchedule) ComputeSignatureFee(sig Signature) (Fee, error) {
 // [FeeSchedule.ComputeSignatureFee]. From V2 Starbase (AIP-057 section 7.1)
 // the fee is
 //
-//	FeeSignature * (max(1, ceil(V / 256)) + L)
+//	FeeSignature * (max(1, ceil(S / 256)) + L)
 //
-// where V is the size of the signature less the fixed size of its key
-// signature type and L is the number of delegation layers, and a signature
+// where S is the full size of the signature (fixed key and signature bytes
+// included) and L is the number of delegation layers, and a signature
 // that fails [CheckUserSignatureStructure] is rejected.
 func (s *FeeSchedule) ComputeSignatureFeeForVersion(sig Signature, version ExecutorVersion) (Fee, error) {
 	if !version.V2StarbaseEnabled() {
@@ -142,7 +142,7 @@ func (s *FeeSchedule) ComputeSignatureFeeForVersion(sig Signature, version Execu
 		return 0, errors.UnknownError.Wrap(err)
 	}
 
-	chunks := (sz.Variable + 255) / 256
+	chunks := (sz.Size + 255) / 256
 	if chunks < 1 {
 		chunks = 1
 	}

@@ -149,7 +149,7 @@ func TestPreStarbaseResultsUnchanged(t *testing.T) {
 	merkle := build.Transaction().For(alice, "tokens").
 		BurnTokens(1, AcmePrecisionPower).
 		SignWith(alicePage).Version(1).Timestamp(next()).PrivateKey(aliceKey)
-	merkle.InitMerkle = true
+	merkle.InitMerkle = true //nolint:staticcheck // SA1019: deliberately tests that the Merkle initiator is refused
 	step("Merkle initiator", alicePage, merkle)
 
 	step("create key page", alicePage, build.Transaction().For(alice, "book").
