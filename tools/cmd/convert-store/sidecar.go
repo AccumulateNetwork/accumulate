@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/filter"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue"
@@ -59,8 +60,12 @@ func sidecarSupplies(key *record.Key) bool {
 	return false
 }
 
+// openSidecar opens a LevelDB keyed by record key hash read-only: the mainnet
+// sidecar, or the Factom transactions from factom-db. The bloom filter option
+// lets reads use the filter blocks of tables that carry one (factom-db's do;
+// the sidecar's do not, and are read as without it).
 func openSidecar(path string) (*sidecarStore, error) {
-	db, err := leveldb.OpenFile(path, &opt.Options{ReadOnly: true, ErrorIfMissing: true})
+	db, err := leveldb.OpenFile(path, &opt.Options{ReadOnly: true, ErrorIfMissing: true, Filter: filter.NewBloomFilter(10)})
 	if err != nil {
 		return nil, err
 	}

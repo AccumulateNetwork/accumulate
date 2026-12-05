@@ -44,6 +44,7 @@ var flag = struct {
 	Verify        bool
 	Sidecar       string
 	SidecarFilter string
+	Factom        string
 }{}
 
 func main() {
@@ -58,8 +59,9 @@ func main() {
 	cmd.Flags().BoolVar(&flag.Verify, "verify", false, "collect the new store again and compare its records with the source's, one by one")
 	cmd.Flags().StringVar(&flag.Sidecar, "sidecar", "", "fold in the mainnet sidecar (#4273): a record the walk from the source's state root needs and the source lacks is read from this LevelDB")
 	cmd.Flags().StringVar(&flag.SidecarFilter, "sidecar-filter", "", "a bloom filter of the sidecar's keys, from the sidecar-filter command: a key it rules out is not read from the sidecar")
+	cmd.Flags().StringVar(&flag.Factom, "factom", "", "fold in the Factom transactions genesis imported, from the factom-db command: a message a lite data account's chain names and neither the source nor the sidecar holds is read from this LevelDB")
 	cmd.Flags().BoolVar(&flag.Keep, "keep-snapshot", false, "keep the intermediate snapshot")
-	cmd.AddCommand(coverageCmd, compareCmd, marksCmd, repairCmd, sidecarFilterCmd)
+	cmd.AddCommand(coverageCmd, compareCmd, marksCmd, repairCmd, sidecarFilterCmd, factomDBCmd)
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -116,6 +118,8 @@ type Result struct {
 	Sidecar         string
 	SidecarRecords  int64 // records the walk read from the sidecar
 	SidecarRuledOut int64 // sidecar lookups its key filter answered without reading
+	Factom          string
+	FactomRecords   int64 // records the walk read from the Factom transactions
 	Mismatched      int   // messages refused: content does not hash to the hash a chain names
 	GenesisImports  int   // not held, named by a lite data account's main-chain entry before genesis
 	Marks           *MarkCheck
@@ -124,7 +128,7 @@ type Result struct {
 
 func (r *Result) String() string {
 	return fmt.Sprintf("partition %s\n  source BPT root    %x\n  converted BPT root %x\n  snapshot %d bytes, %d messages\n  collect %v, restore %v\n",
-		r.Partition, r.SourceRoot, r.ConvertRoot, r.SnapshotSize, r.Messages, r.Collect.Round(time.Millisecond), r.Restore.Round(time.Millisecond)) + r.sidecarString() + r.bptString() + r.repairString() + r.marksString() + fmt.Sprintf("  entries imported at genesis (the Factom entries) whose transactions mainnet never held: %d\n", r.GenesisImports) + fmt.Sprintf("  other messages named by a chain but not held: %d (listed in the .missing-messages file)\n", r.MissingMessages) + r.verifyString()
+		r.Partition, r.SourceRoot, r.ConvertRoot, r.SnapshotSize, r.Messages, r.Collect.Round(time.Millisecond), r.Restore.Round(time.Millisecond)) + r.sidecarString() + r.factomString() + r.bptString() + r.repairString() + r.marksString() + fmt.Sprintf("  entries imported at genesis (the Factom entries) whose transactions mainnet never held: %d\n", r.GenesisImports) + fmt.Sprintf("  other messages named by a chain but not held: %d (listed in the .missing-messages file)\n", r.MissingMessages) + r.verifyString()
 }
 
 func (r *Result) repairString() string {
@@ -139,6 +143,13 @@ func (r *Result) marksString() string {
 		return ""
 	}
 	return r.Marks.String()
+}
+
+func (r *Result) factomString() string {
+	if r.Factom == "" {
+		return ""
+	}
+	return fmt.Sprintf("  factom %s: %d records read\n", r.Factom, r.FactomRecords)
 }
 
 func (r *Result) sidecarString() string {
@@ -200,6 +211,20 @@ func Convert(src, dst, snap string, partition *url.URL) (*Result, error) {
 		r.Sidecar = flag.Sidecar
 		lsrc, _ := sdb.Store()
 		sdb = database.New(overlay.Open(lsrc, side), logging.Nop{})
+	}
+
+	// The Factom transactions lie under both, and are bound the same way:
+	// collect takes a message only when it hashes to the hash its chain names
+	if flag.Factom != "" {
+		fdb, err := openSidecar(flag.Factom)
+		if err != nil {
+			return nil, fmt.Errorf("open factom transactions %s: %w", flag.Factom, err)
+		}
+		defer func() { _ = fdb.Close() }()
+		defer func() { r.FactomRecords = fdb.hits.Load() }()
+		r.Factom = flag.Factom
+		lsrc, _ := sdb.Store()
+		sdb = database.New(overlay.Open(lsrc, fdb), logging.Nop{})
 	}
 
 	b := sdb.Begin(false)
