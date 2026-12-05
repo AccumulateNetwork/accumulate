@@ -29,7 +29,6 @@ import (
 
 var (
 	famE = SignatureFamilyEd25519
-	famK = SignatureFamilySecp256k1
 	famM = SignatureFamilyMLDSA
 	famS = SignatureFamilySLHDSA
 )
@@ -81,10 +80,6 @@ func keySpec(k *address.PrivateKey) *KeySpec {
 		panic("no key hash")
 	}
 	return &KeySpec{PublicKeyHash: h}
-}
-
-func keyParams(k *address.PrivateKey) KeySpecParams {
-	return KeySpecParams{KeyHash: keySpec(k).PublicKeyHash}
 }
 
 // identity creates an ADI with a book whose page 1 holds the keys, a funded

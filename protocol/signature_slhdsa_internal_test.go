@@ -159,13 +159,32 @@ func TestSLHDSAEntryPoints(t *testing.T) {
 	root, err := filepath.Abs("..")
 	require.NoError(t, err)
 	var users []string
+	modCache := os.Getenv("GOMODCACHE")
+	if modCache == "" {
+		if gp := filepath.SplitList(os.Getenv("GOPATH")); len(gp) > 0 {
+			modCache = filepath.Join(gp[0], "pkg", "mod")
+		}
+	}
+	if modCache != "" {
+		modCache, _ = filepath.Abs(modCache)
+	}
 	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", "node_modules", "tools":
+			case ".git", "node_modules", "tools", "vendor":
+				return filepath.SkipDir
+			}
+			// Only this module's own source: skip the module cache wherever
+			// it is (CI keeps it inside the checkout)
+			if modCache != "" && path == modCache {
+				return filepath.SkipDir
+			}
+			// A module-cache entry (name@version), in case the cache is
+			// elsewhere than GOMODCACHE says
+			if strings.Contains(d.Name(), "@v") {
 				return filepath.SkipDir
 			}
 			return nil

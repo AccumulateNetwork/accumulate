@@ -183,7 +183,7 @@ func TestBuildSLHDSAShake256s(t *testing.T) {
 	t.Run("Explicit Merkle request fails", func(t *testing.T) {
 		b := build.Transaction().For(protocol.AccountUrl("alice", "tokens")).Body(body()).
 			SignWith(signer).Version(1).Timestamp(1).PrivateKey(key)
-		b.InitMerkle = true
+		b.InitMerkle = true //nolint:staticcheck // SA1019: deliberately tests that the Merkle initiator is refused
 		_, err := b.Done()
 		require.Error(t, err)
 	})
