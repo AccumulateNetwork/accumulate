@@ -175,9 +175,9 @@ func (b SignatureBuilder) sign() SignatureBuilder {
 	}
 
 	if b.InitMerkle {
-		b.signer.InitMode = signing.InitWithMerkleHash //nolint:staticcheck // Yes, this is deprecated. So is InitMerkle.
+		b.signer.UseMerkleHash() //nolint:staticcheck // Yes, this is deprecated. So is InitMerkle.
 	} else {
-		b.signer.InitMode = signing.InitWithSimpleHash
+		b.signer.UseSimpleHash()
 	}
 
 	var signature protocol.Signature

@@ -122,6 +122,33 @@ func (s *FeeSchedule) ComputeSignatureFee(sig Signature) (Fee, error) {
 	return fee, nil
 }
 
+// ComputeSignatureFeeForVersion computes the signature fee under the given
+// executor version. Before V2 Starbase it is exactly
+// [FeeSchedule.ComputeSignatureFee]. From V2 Starbase (AIP-057 section 7.1)
+// the fee is
+//
+//	FeeSignature * (max(1, ceil(V / 256)) + L)
+//
+// where V is the size of the signature less the fixed size of its key
+// signature type and L is the number of delegation layers, and a signature
+// that fails [CheckUserSignatureStructure] is rejected.
+func (s *FeeSchedule) ComputeSignatureFeeForVersion(sig Signature, version ExecutorVersion) (Fee, error) {
+	if !version.V2StarbaseEnabled() {
+		return s.ComputeSignatureFee(sig)
+	}
+
+	sz, err := MeasureUserSignature(sig)
+	if err != nil {
+		return 0, errors.UnknownError.Wrap(err)
+	}
+
+	chunks := (sz.Variable + 255) / 256
+	if chunks < 1 {
+		chunks = 1
+	}
+	return FeeSignature * Fee(chunks+sz.Layers), nil
+}
+
 func (s *FeeSchedule) ComputeTransactionFee(tx *Transaction) (Fee, error) {
 	// Do not charge fees for the DN or BVNs
 	if _, ok := ParsePartitionUrl(tx.Header.Principal); ok {

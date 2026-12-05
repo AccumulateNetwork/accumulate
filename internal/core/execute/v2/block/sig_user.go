@@ -40,6 +40,12 @@ func init() {
 		protocol.SignatureTypeEcdsaSha256,
 		protocol.SignatureTypeTypedData,
 	)
+
+	// Starbase: ML-DSA-87 signatures
+	registerConditionalExec[UserSignature](&signatureExecutors,
+		func(ctx *SignatureContext) bool { return ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() },
+		protocol.SignatureTypeMLDSA87,
+	)
 }
 
 // UserSignature processes user signatures.
@@ -94,6 +100,23 @@ func (x UserSignature) check(batch *database.Batch, ctx *userSigContext) error {
 	err := x.unwrapDelegated(ctx)
 	if err != nil {
 		return errors.UnknownError.Wrap(err)
+	}
+
+	// An MLDSA87 key signature, directly or within a delegated signature, is
+	// not supported before Starbase
+	if ctx.keySig.Type() == protocol.SignatureTypeMLDSA87 &&
+		!ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() {
+		return errors.BadRequest.WithFormat("unsupported signature type %v", ctx.keySig.Type())
+	}
+
+	// From Starbase, check the structure of the signature (delegation, exact
+	// key and signature lengths, and size) for every signer, before
+	// verification and before any fee is computed
+	if ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() {
+		err = protocol.CheckUserSignatureStructure(ctx.signature)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
 	}
 
 	// Check routing
@@ -557,7 +580,7 @@ func (UserSignature) computeSignerFee(ctx *userSigContext) (protocol.Fee, error)
 	}
 
 	// Compute the signature fee
-	fee, err := ctx.GetActiveGlobals().Globals.FeeSchedule.ComputeSignatureFee(ctx.signature)
+	fee, err := ctx.GetActiveGlobals().Globals.FeeSchedule.ComputeSignatureFeeForVersion(ctx.signature, ctx.GetActiveGlobals().ExecutorVersion)
 	if err != nil {
 		return 0, errors.UnknownError.Wrap(err)
 	}

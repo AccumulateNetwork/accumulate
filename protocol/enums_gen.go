@@ -143,8 +143,11 @@ const ExecutorVersionV2Jiuquan ExecutorVersion = 8
 // ExecutorVersionV2Kourou enables collection proofs for cross-partition messaging.
 const ExecutorVersionV2Kourou ExecutorVersion = 9
 
+// ExecutorVersionV2Starbase enables ML-DSA-87 user signatures (AIP-057).
+const ExecutorVersionV2Starbase ExecutorVersion = 10
+
 // ExecutorVersionVNext is a placeholder for testing. DO NOT USE.
-const ExecutorVersionVNext ExecutorVersion = 10
+const ExecutorVersionVNext ExecutorVersion = 11
 
 // HashAlgorithmUnknown is used when the hash algorithm is not known.
 const HashAlgorithmUnknown HashAlgorithm = 0
@@ -259,6 +262,9 @@ const SignatureTypeEcdsaSha256 SignatureType = 15
 
 // SignatureTypeTypedData implements EIP-712 sign typed data specification.
 const SignatureTypeTypedData SignatureType = 16
+
+// SignatureTypeMLDSA87 represents an ML-DSA-87 (FIPS 204) signature.
+const SignatureTypeMLDSA87 SignatureType = 18
 
 // TransactionMaxUser is the highest number reserved for user transactions.
 const TransactionMaxUser TransactionMax = 48
@@ -831,7 +837,7 @@ func (v ExecutorVersion) GetEnumValue() uint64 { return uint64(v) }
 func (v *ExecutorVersion) SetEnumValue(id uint64) bool {
 	u := ExecutorVersion(id)
 	switch u {
-	case ExecutorVersionV1, ExecutorVersionV1SignatureAnchoring, ExecutorVersionV1DoubleHashEntries, ExecutorVersionV1Halt, ExecutorVersionV2, ExecutorVersionV2Baikonur, ExecutorVersionV2Vandenberg, ExecutorVersionV2Jiuquan, ExecutorVersionV2Kourou, ExecutorVersionVNext:
+	case ExecutorVersionV1, ExecutorVersionV1SignatureAnchoring, ExecutorVersionV1DoubleHashEntries, ExecutorVersionV1Halt, ExecutorVersionV2, ExecutorVersionV2Baikonur, ExecutorVersionV2Vandenberg, ExecutorVersionV2Jiuquan, ExecutorVersionV2Kourou, ExecutorVersionV2Starbase, ExecutorVersionVNext:
 		*v = u
 		return true
 	}
@@ -859,6 +865,8 @@ func (v ExecutorVersion) String() string {
 		return "v2-jiuquan"
 	case ExecutorVersionV2Kourou:
 		return "v2-kourou"
+	case ExecutorVersionV2Starbase:
+		return "v2-starbase"
 	case ExecutorVersionVNext:
 		return "vnext"
 	}
@@ -900,6 +908,10 @@ func ExecutorVersionByName(name string) (ExecutorVersion, bool) {
 		return ExecutorVersionV2Kourou, true
 	case "v2-kourou":
 		return ExecutorVersionV2Kourou, true
+	case "v2starbase":
+		return ExecutorVersionV2Starbase, true
+	case "v2-starbase":
+		return ExecutorVersionV2Starbase, true
 	case "vnext":
 		return ExecutorVersionVNext, true
 	}
@@ -1267,7 +1279,7 @@ func (v SignatureType) GetEnumValue() uint64 { return uint64(v) }
 func (v *SignatureType) SetEnumValue(id uint64) bool {
 	u := SignatureType(id)
 	switch u {
-	case SignatureTypeUnknown, SignatureTypeLegacyED25519, SignatureTypeED25519, SignatureTypeRCD1, SignatureTypeReceipt, SignatureTypePartition, SignatureTypeSet, SignatureTypeRemote, SignatureTypeBTC, SignatureTypeBTCLegacy, SignatureTypeETH, SignatureTypeDelegated, SignatureTypeInternal, SignatureTypeAuthority, SignatureTypeRsaSha256, SignatureTypeEcdsaSha256, SignatureTypeTypedData:
+	case SignatureTypeUnknown, SignatureTypeLegacyED25519, SignatureTypeED25519, SignatureTypeRCD1, SignatureTypeReceipt, SignatureTypePartition, SignatureTypeSet, SignatureTypeRemote, SignatureTypeBTC, SignatureTypeBTCLegacy, SignatureTypeETH, SignatureTypeDelegated, SignatureTypeInternal, SignatureTypeAuthority, SignatureTypeRsaSha256, SignatureTypeEcdsaSha256, SignatureTypeTypedData, SignatureTypeMLDSA87:
 		*v = u
 		return true
 	}
@@ -1311,6 +1323,8 @@ func (v SignatureType) String() string {
 		return "ecdsaSha256"
 	case SignatureTypeTypedData:
 		return "typedData"
+	case SignatureTypeMLDSA87:
+		return "mldsa87"
 	}
 	return fmt.Sprintf("SignatureType:%d", v)
 }
@@ -1354,6 +1368,8 @@ func SignatureTypeByName(name string) (SignatureType, bool) {
 		return SignatureTypeEcdsaSha256, true
 	case "typeddata":
 		return SignatureTypeTypedData, true
+	case "mldsa87":
+		return SignatureTypeMLDSA87, true
 	}
 	return 0, false
 }

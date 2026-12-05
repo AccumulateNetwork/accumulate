@@ -42,6 +42,11 @@ type bundle struct {
 
 // Process processes a message bundle.
 func (b *Block) Process(envelope *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+	err := b.Executor.checkEnvelopeSignatureTypes(envelope)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	messages, err := envelope.Normalize()
 	if err != nil {
 		return nil, errors.UnknownError.Wrap(err)

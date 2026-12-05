@@ -69,6 +69,11 @@ func (x *ExecutorV1) Init(validators []*ValidatorUpdate) (additional []*Validato
 // Validate converts the message to a delivery and validates it. Validate
 // returns an error if the message is not a [message.LegacyMessage].
 func (x *ExecutorV1) Validate(envelope *messaging.Envelope, recheck bool) ([]*protocol.TransactionStatus, error) {
+	err := execute.CheckEnvelopeSignatureTypes((*block.Executor)(x).ActiveGlobals().ExecutorVersion, envelope)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	// The messages field does not exist in v1.0 so it must be ignored to
 	// preserve the same behavior
 	envelope.Messages = nil
@@ -159,6 +164,11 @@ func isHalted(x *block.Executor, delviery *chain.Delivery) bool {
 // Process converts the message to a delivery and processes it. Process returns
 // an error if the message is not a [message.LegacyMessage].
 func (b *BlockV1) Process(envelope *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+	err := execute.CheckEnvelopeSignatureTypes(b.Executor.ActiveGlobals().ExecutorVersion, envelope)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	// The messages field does not exist in v1.0 so it must be ignored to
 	// preserve the same behavior
 	envelope.Messages = nil

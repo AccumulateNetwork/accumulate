@@ -35,8 +35,13 @@ ExecutorVersion:
     label: v2-kourou
     description: enables collection proofs for cross-partition messaging
 
-  VNext:
+  V2Starbase:
     value: 10
+    label: v2-starbase
+    description: enables ML-DSA-87 user signatures (AIP-057)
+
+  VNext:
+    value: 11
     description: is a placeholder for testing. DO NOT USE
 
 PartitionType:
@@ -125,6 +130,9 @@ SignatureType:
   TypedData:
     value: 16
     description: implements EIP-712 sign typed data specification
+  MLDSA87:
+    value: 18
+    description: represents an ML-DSA-87 (FIPS 204) signature
 
 KeyPageOperationType:
   Unknown:

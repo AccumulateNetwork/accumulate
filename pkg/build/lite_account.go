@@ -70,6 +70,15 @@ func (b *LiteIdentityBuilder) Generate(seedParts ...any) *LiteIdentityBuilder {
 		addr.Type = typ
 		b.Key = addr
 		return b.For(addr)
+	case protocol.SignatureTypeMLDSA87:
+		h := seed.Hash()
+		addr, err := address.FromMLDSA87Seed(h[:])
+		if err != nil {
+			b.errorf(errors.BadRequest, "generate key: %w", err)
+			return b
+		}
+		b.Key = addr
+		return b.For(addr)
 	default:
 		b.errorf(errors.BadRequest, "generating %v keys is not supported", typ)
 		return b

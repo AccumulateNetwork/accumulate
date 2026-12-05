@@ -59,6 +59,9 @@ func (k signerShim) SetPublicKey(sig protocol.Signature) error {
 	case *protocol.RCD1Signature:
 		sig.PublicKey = pk
 
+	case *protocol.MLDSA87Signature:
+		sig.PublicKey = pk
+
 	// case *protocol.BTCSignature:
 	// case *protocol.BTCLegacySignature:
 	// case *protocol.ETHSignature:
@@ -94,6 +97,14 @@ func (k signerShim) Sign(sig protocol.Signature, sigMdHash, message []byte) erro
 		sig.Signature, err = k.Signer.Sign(hash[:])
 
 	case *protocol.RCD1Signature:
+		data := sigMdHash
+		data = append(data, message...)
+		hash := sha256.Sum256(data)
+		sig.Signature, err = k.Signer.Sign(hash[:])
+
+	case *protocol.MLDSA87Signature:
+		// The signer must produce a hedged ML-DSA-87 signature of the hash
+		// under [protocol.MLDSA87Context]
 		data := sigMdHash
 		data = append(data, message...)
 		hash := sha256.Sum256(data)

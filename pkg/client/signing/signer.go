@@ -61,6 +61,14 @@ func (k PrivateKey) SetPublicKey(sig protocol.Signature) error {
 			return err
 		}
 
+	case *protocol.MLDSA87Signature:
+		// k is the 32-byte ML-DSA-87 seed
+		pubKey, err := protocol.MLDSA87KeyFromSeed(k)
+		if err != nil {
+			return err
+		}
+		sig.PublicKey = pubKey
+
 	default:
 		return fmt.Errorf("cannot set the public key on a %T", sig)
 	}
@@ -93,6 +101,9 @@ func (k PrivateKey) Sign(sig protocol.Signature, sigMdHash, message []byte) erro
 
 	case *protocol.EcdsaSha256Signature:
 		return protocol.SignEcdsaSha256(sig, k, sigMdHash, message)
+
+	case *protocol.MLDSA87Signature:
+		return protocol.SignMLDSA87(sig, k, sigMdHash, message)
 
 	default:
 		return fmt.Errorf("cannot sign %T with a key", sig)

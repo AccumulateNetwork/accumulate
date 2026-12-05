@@ -48,6 +48,18 @@ func FormatAS3(seed []byte) string {
 	return format2(seed, "AS3")
 }
 
+// FormatAC4 formats the hash of an ML-DSA-87 public key as an Accumulate AC4
+// address.
+func FormatAC4(hash []byte) string {
+	return format2(hash, "AC4")
+}
+
+// FormatAS4 formats an ML-DSA-87 private key, stored as its 32-byte seed, as
+// an Accumulate AS4 address.
+func FormatAS4(seed []byte) string {
+	return format2(seed, "AS4")
+}
+
 // FormatFA formats the hash of a Factom public key as a Factom FA address.
 func FormatFA(hash []byte) string {
 	return format1(hash, 0x5f, 0xb1)

@@ -19,6 +19,11 @@ import (
 // Validate converts the message to a delivery and validates it. Validate
 // returns an error if the message is not a [message.LegacyMessage].
 func (x *Executor) Validate(envelope *messaging.Envelope, _ bool) ([]*protocol.TransactionStatus, error) {
+	err := x.checkEnvelopeSignatureTypes(envelope)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	batch := x.db.Begin(false)
 	defer batch.Discard()
 

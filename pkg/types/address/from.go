@@ -101,6 +101,12 @@ func FromETHPrivateKey(key *ecdsa.PrivateKey) *PrivateKey {
 	return priv
 }
 
+// FromMLDSA87Seed returns the ML-DSA-87 private key derived from the 32-byte
+// FIPS 204 key generation seed. The private key is stored as the seed.
+func FromMLDSA87Seed(seed []byte) (*PrivateKey, error) {
+	return FromPrivateKeyBytes(seed, protocol.SignatureTypeMLDSA87)
+}
+
 func FromPrivateKeyBytes(priv []byte, typ protocol.SignatureType) (*PrivateKey, error) {
 	var pub []byte
 	switch typ {
@@ -171,6 +177,14 @@ func FromPrivateKeyBytes(priv []byte, typ protocol.SignatureType) (*PrivateKey, 
 			}
 		}
 		pub, err = x509.MarshalPKIXPublicKey(&sk.PublicKey)
+		if err != nil {
+			return nil, err
+		}
+
+	case protocol.SignatureTypeMLDSA87:
+		// The private key is the 32-byte seed
+		var err error
+		pub, err = protocol.MLDSA87KeyFromSeed(priv)
 		if err != nil {
 			return nil, err
 		}

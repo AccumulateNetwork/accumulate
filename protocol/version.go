@@ -11,7 +11,7 @@ type ExecutorVersion uint64
 
 // ExecutorVersionLatest is the latest version of the executor.
 // ExecutorVersionLatest is intended primarily for testing.
-const ExecutorVersionLatest = ExecutorVersionV2Kourou
+const ExecutorVersionLatest = ExecutorVersionV2Starbase
 
 func init() {
 	// Verify that ExecutorVersionLatest has been updated, so that tests can
@@ -69,4 +69,12 @@ func (v ExecutorVersion) V2JiuquanEnabled() bool {
 // never precede acceptance being active network-wide.
 func (v ExecutorVersion) V2KourouEnabled() bool {
 	return v >= ExecutorVersionV2Kourou
+}
+
+// V2StarbaseEnabled checks if the version is at least V2 Starbase. Starbase
+// enables ML-DSA-87 user signatures, the structural signature check, and the
+// signature fee that excludes the fixed ML-DSA-87 key and signature bytes
+// (AIP-057).
+func (v ExecutorVersion) V2StarbaseEnabled() bool {
+	return v >= ExecutorVersionV2Starbase
 }
