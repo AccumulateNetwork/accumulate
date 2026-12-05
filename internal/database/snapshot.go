@@ -682,7 +682,7 @@ type RestoreOptions struct {
 	// the caller must compare the trees itself.
 	DropLeaf func(keyHash, hash [32]byte) bool
 
-	Predicate        func(*snapshot.RecordEntry) (bool, error) //, func() (database.Value, error)
+	Predicate func(*snapshot.RecordEntry) (bool, error) //, func() (database.Value, error)
 
 	Metrics *RestoreMetrics
 }
