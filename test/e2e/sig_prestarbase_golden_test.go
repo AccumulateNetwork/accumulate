@@ -176,7 +176,7 @@ func testPreStarbaseResultsUnchanged(t *testing.T, version ExecutorVersion) {
 	merkle := build.Transaction().For(alice, "tokens").
 		BurnTokens(1, AcmePrecisionPower).
 		SignWith(alicePage).Version(1).Timestamp(next()).PrivateKey(aliceKey)
-	merkle.InitMerkle = true
+	merkle.InitMerkle = true //nolint:staticcheck // SA1019: deliberately testing the deprecated Merkle initiator before Starbase
 	step("Merkle initiator", alicePage, merkle)
 
 	step("create key page", alicePage, build.Transaction().For(alice, "book").

@@ -389,7 +389,7 @@ func TestMLDSA87SecondarySignature(t *testing.T) {
 				if c.delegated {
 					b = b.Delegator(page)
 				}
-				b.InitMerkle = c.merkle
+				b.InitMerkle = c.merkle //nolint:staticcheck // SA1019: deliberately testing the deprecated Merkle initiator with MLDSA87
 				env = MustBuild(t, b)
 			}
 			initSig := innerKeySig(env.Signatures[0]).(KeySignature)
@@ -419,11 +419,11 @@ func TestMLDSA87SecondarySignature(t *testing.T) {
 				Msg(sigID).Succeeds(),
 				Txn(st.TxID).Succeeds())
 
-			// The undelegated, memo-less MLDSA87 signature costs one
-			// FeeSignature
+			// The undelegated, memo-less MLDSA87 signature is 29 chunks of
+			// 256 bytes on its full size (AIP-057 section 7.1)
 			if !c.delegated {
 				after := GetAccount[*KeyPage](t, sim.DatabaseFor(alice), page).CreditBalance
-				require.Equal(t, FeeSignature.AsUInt64(), before-after)
+				require.Equal(t, 29*FeeSignature.AsUInt64(), before-after)
 			}
 		})
 	}

@@ -448,10 +448,10 @@ func TestMLDSA87FeeExamples(t *testing.T) {
 		memo, layers  int
 		size, v, fees int
 	}{
-		{"MLDSA87, no memo", SignatureTypeMLDSA87, 0, 0, 7294, 75, 1},
-		{"MLDSA87, 300-byte memo", SignatureTypeMLDSA87, 300, 0, 7597, 378, 2},
-		{"MLDSA87, one delegation", SignatureTypeMLDSA87, 0, 1, 7322, 103, 2},
-		{"MLDSA87, two delegations", SignatureTypeMLDSA87, 0, 2, 7352, 133, 3},
+		{"MLDSA87, no memo", SignatureTypeMLDSA87, 0, 0, 7294, 75, 29},
+		{"MLDSA87, 300-byte memo", SignatureTypeMLDSA87, 300, 0, 7597, 378, 30},
+		{"MLDSA87, one delegation", SignatureTypeMLDSA87, 0, 1, 7322, 103, 30},
+		{"MLDSA87, two delegations", SignatureTypeMLDSA87, 0, 2, 7352, 133, 31},
 		{"Ed25519, no memo", SignatureTypeED25519, 0, 0, 169, 169, 1},
 		{"Ed25519, 300-byte memo", SignatureTypeED25519, 300, 0, 472, 472, 2},
 		{"Ed25519, one delegation", SignatureTypeED25519, 0, 1, 197, 197, 2},
@@ -489,7 +489,8 @@ func TestMLDSA87FeeExamples(t *testing.T) {
 		require.NoError(t, err)
 		txnFee, err := s.ComputeTransactionFee(txn)
 		require.NoError(t, err)
-		require.Equal(t, Fee(300), sigFee+txnFee-FeeSignature)
+		require.Equal(t, Fee(29), sigFee)
+		require.Equal(t, Fee(328), sigFee+txnFee-FeeSignature)
 	})
 
 	t.Run("Memo boundary", func(t *testing.T) {
@@ -613,8 +614,27 @@ func TestSignatureStructureAndFee(t *testing.T) {
 				require.Equal(t, c.v, sz.Variable)
 				fee, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Starbase)
 				require.NoError(t, err)
-				require.Equal(t, Fee(c.chunks), fee, "%v V=%d", typ, c.v)
+				want := Fee(c.chunks)
+				if typ == SignatureTypeMLDSA87 {
+					// The fee is on the full size S = V + F
+					want = Fee((c.v + SignatureFixedSize(typ) + 255) / 256)
+				}
+				require.Equal(t, want, fee, "%v V=%d", typ, c.v)
 			}
+		}
+	})
+
+	// AIP-057 section 7.2: S = 7,424, 7,425 and 8,243 give 29, 30 and 33 chunks
+	t.Run("Chunks on S", func(t *testing.T) {
+		for _, c := range []struct{ s, chunks int }{{7424, 29}, {7425, 30}, {8243, 33}} {
+			sig := sizedSignature(t, SignatureTypeMLDSA87, 0, c.s-SignatureFixedSize(SignatureTypeMLDSA87))
+			require.NotNil(t, sig)
+			sz, err := MeasureUserSignature(sig)
+			require.NoError(t, err)
+			require.Equal(t, c.s, sz.Size)
+			fee, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Starbase)
+			require.NoError(t, err)
+			require.Equal(t, Fee(c.chunks), fee, "S=%d", c.s)
 		}
 	})
 

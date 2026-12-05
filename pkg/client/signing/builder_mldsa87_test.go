@@ -211,7 +211,7 @@ func TestBuildMLDSA87(t *testing.T) {
 		b := build.Transaction().For(protocol.AccountUrl("alice", "tokens")).
 			Body(&protocol.SendTokens{To: []*protocol.TokenRecipient{{Url: protocol.AccountUrl("bob", "tokens"), Amount: *big.NewInt(1)}}}).
 			SignWith(signer).Version(1).Timestamp(1).PrivateKey(key)
-		b.InitMerkle = true
+		b.InitMerkle = true //nolint:staticcheck // SA1019: deliberately testing that the deprecated Merkle initiator is rejected for MLDSA87
 		_, err := b.Done()
 		require.Error(t, err)
 	})
