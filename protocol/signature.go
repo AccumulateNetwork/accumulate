@@ -1051,9 +1051,13 @@ const (
 	MLDSA87SeedSize = 32
 )
 
-// MLDSA87Context is the FIPS 204 context string of every ML-DSA-87 user
+// mldsa87Context is the FIPS 204 context string of every ML-DSA-87 user
 // signature.
-var MLDSA87Context = []byte("accumulate/sig/v1")
+const mldsa87Context = "accumulate/sig/v1"
+
+// MLDSA87Context returns a new copy of the ML-DSA-87 context string, so that
+// no caller can change the one every signature is verified under.
+func MLDSA87Context() []byte { return []byte(mldsa87Context) }
 
 // Compile-time checks that the constants match the library.
 var _ [MLDSA87PublicKeySize]byte = [mldsa87.PublicKeySize]byte{}
@@ -1081,17 +1085,31 @@ func mldsa87KeyFromSeed(seed []byte) (*mldsa87.PrivateKey, *mldsa87.PublicKey, e
 }
 
 // SignMLDSA87 signs the signing hash with the ML-DSA-87 key derived from the
-// 32-byte seed, using hedged (randomized) signing and [MLDSA87Context].
+// 32-byte seed, using hedged (randomized) signing and [MLDSA87Context]. The
+// signature's public key must be the seed's; if it is empty and no metadata
+// hash is given, it is set first. The produced signature is verified under the
+// signature's public key, as a validator verifies it, before it is set on sig.
 func SignMLDSA87(sig *MLDSA87Signature, seed, sigMdHash, txnHash []byte) error {
-	sk, _, err := mldsa87KeyFromSeed(seed)
+	sk, pk, err := mldsa87KeyFromSeed(seed)
+	if err != nil {
+		return err
+	}
+	err = setSigningPublicKey(&sig.PublicKey, pk.Bytes(), sigMdHash, "ML-DSA-87")
 	if err != nil {
 		return err
 	}
 
+	m := signingHash(sig, doSha256, sigMdHash, txnHash)
 	out := make([]byte, MLDSA87SignatureSize)
-	err = mldsa87.SignTo(sk, signingHash(sig, doSha256, sigMdHash, txnHash), MLDSA87Context, true, out)
+	err = mldsa87.SignTo(sk, m, MLDSA87Context(), true, out)
 	if err != nil {
 		return errors.InternalError.Wrap(err)
+	}
+
+	// Verify before release, under the signature's public key
+	vk := new(mldsa87.PublicKey)
+	if vk.UnmarshalBinary(sig.PublicKey) != nil || !mldsa87.Verify(vk, m, MLDSA87Context(), out) {
+		return errors.InternalError.With("ML-DSA-87 signing: the produced signature does not verify")
 	}
 	sig.Signature = out
 	return nil
@@ -1155,7 +1173,7 @@ func (e *MLDSA87Signature) Verify(sig Signature, msg Signable) bool {
 		return false
 	}
 	return verifySig(e, sig, false, msg, func(m []byte) bool {
-		return mldsa87.Verify(pk, m, MLDSA87Context, e.Signature)
+		return mldsa87.Verify(pk, m, MLDSA87Context(), e.Signature)
 	})
 }
 

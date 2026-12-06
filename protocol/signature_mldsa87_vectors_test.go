@@ -77,7 +77,7 @@ func buildMLDSA87Vectors(t *testing.T) *mldsa87Vectors {
 		Seed:      hex.EncodeToString(seed),
 		PublicKey: hex.EncodeToString(pkb),
 		KeyHash:   hex.EncodeToString(keyHash[:]),
-		Context:   string(MLDSA87Context),
+		Context:   string(MLDSA87Context()),
 	}
 
 	inner := func() *MLDSA87Signature {
@@ -127,12 +127,12 @@ func buildMLDSA87Vectors(t *testing.T) *mldsa87Vectors {
 		htx := txn.GetHash()
 
 		m := sha256.Sum256(append(append([]byte{}, hmd[:]...), htx...))
-		mp := append([]byte{0x00, byte(len(MLDSA87Context))}, MLDSA87Context...)
+		mp := append([]byte{0x00, byte(len(MLDSA87Context()))}, MLDSA87Context()...)
 		mp = append(mp, m[:]...)
 		require.Len(t, mp, 51)
 
 		sig := make([]byte, MLDSA87SignatureSize)
-		require.NoError(t, mldsa87.SignTo(sk, m[:], MLDSA87Context, false, sig))
+		require.NoError(t, mldsa87.SignTo(sk, m[:], MLDSA87Context(), false, sig))
 
 		// The deterministic signature verifies through the protocol
 		c.inner.Signature = sig
