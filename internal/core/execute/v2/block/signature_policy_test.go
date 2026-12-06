@@ -43,7 +43,9 @@ type voteFixture struct {
 func newVoteFixture(t *testing.T, version protocol.ExecutorVersion, keys int) *voteFixture {
 	globals := new(Globals)
 	globals.Active.ExecutorVersion = version
-	ctx := &MessageContext{bundle: &bundle{Block: &Block{Executor: &Executor{globals: globals}}}}
+	x := new(Executor)
+	x.globalsPtr.Store(globals)
+	ctx := &MessageContext{bundle: &bundle{Block: &Block{Executor: x}}}
 	db := database.OpenInMemory(nil)
 	batch := db.Begin(true)
 	t.Cleanup(batch.Discard)

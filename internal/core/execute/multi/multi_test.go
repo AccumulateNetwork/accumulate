@@ -283,7 +283,7 @@ func TestVersionSwitch(t *testing.T) {
 			ActivateProtocolVersion(ExecutorVersionV2Wallops).
 			SignWith(DnUrl(), Operators, "1").Version(1).Timestamp(&timestamp).Signer(sim.SignWithNode(Directory, 0))))
 
-	sim.StepUntilN(versionSwitchSteps,
+	sim.StepUntil(
 		Txn(st.TxID).Succeeds(),
 		VersionIs(ExecutorVersionV2Wallops))
 

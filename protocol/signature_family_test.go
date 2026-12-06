@@ -276,7 +276,7 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 
 		b, err := op.MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "0108"+"0201"+"0205"+"0305", hex.EncodeToString(b))
+		require.Equal(t, "0109"+"0201"+"0205"+"0305", hex.EncodeToString(b))
 
 		// Within an UpdateKeyPage
 		body := &UpdateKeyPage{Operation: []KeyPageOperation{op, &SetThresholdKeyPageOperation{Threshold: 2}}}

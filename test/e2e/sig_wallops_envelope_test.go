@@ -16,7 +16,6 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	. "gitlab.com/accumulatenetwork/accumulate/protocol"
 	. "gitlab.com/accumulatenetwork/accumulate/test/helpers"
-	"gitlab.com/accumulatenetwork/accumulate/test/simulator"
 )
 
 // At V2Starbase, a SetSignaturePolicy operation or an executor version above
@@ -89,18 +88,14 @@ func TestWallopsEnvelopeGatePositions(t *testing.T) {
 		}},
 	}
 
-	for _, useABCI := range []bool{false, true} {
+	// The ABCI variants of main have no counterpart here: this line's
+	// envelope result mapping is tested in pkg/consensus/adapter.
+	for _, useABCI := range []bool{false} {
 		for _, p := range positions {
 			name := p.name
-			if useABCI {
-				name += " ABCI"
-			}
 			t.Run(name, func(t *testing.T) {
-				var opts []simulator.Option
-				if useABCI {
-					opts = append(opts, simulator.UseABCI())
-				}
-				sim := mldsa87Sim(t, ExecutorVersionV2Starbase, opts...)
+				_ = useABCI
+				sim := mldsa87Sim(t, ExecutorVersionV2Starbase)
 				alice, edKey := mldsa87Alice(t, sim)
 				page := alice.JoinPath("book", "1")
 

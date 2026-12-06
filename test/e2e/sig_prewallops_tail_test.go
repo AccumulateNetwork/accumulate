@@ -66,8 +66,8 @@ authority signature 0a01: submit="unknownError: envelope(1/badRequest) a non-syn
 
 // AIP-058 section 12: at V2Starbase, envelopes that carry a key book or an
 // authority signature with data after the fields that d1b91dfc5 decodes give
-// the results recorded at d1b91dfc5, through the ABCI layer (which encodes and
-// decodes each envelope). The key book cases are SetLiteAccountDelegate
+// the results recorded at d1b91dfc5, through an encode and decode of each envelope (the
+// ABCI layer on main). The key book cases are SetLiteAccountDelegate
 // transactions for a local delegate whose proof holds the key book followed by
 // the data, with the receipt's start and anchor set to the hash of those bytes
 // and no receipt entries. The authority signature cases are signature messages
@@ -81,7 +81,6 @@ func TestPreWallopsWireTails(t *testing.T) {
 	sim := NewSim(t,
 		simulator.SimpleNetwork("PreWallopsTails", 1, 1),
 		simulator.GenesisWith(GenesisTime, g),
-		simulator.UseABCI(),
 	)
 
 	alice := AccountUrl("alice")
@@ -97,6 +96,12 @@ func TestPreWallopsWireTails(t *testing.T) {
 
 	var out []string
 	result := func(name string, env *messaging.Envelope, txid *url.TxID) {
+		// This line has no ABCI layer; encode and decode the envelope as it
+		// does
+		b, err := env.MarshalBinary()
+		require.NoError(t, err)
+		env = new(messaging.Envelope)
+		require.NoError(t, env.UnmarshalBinary(b))
 		sts, err := sim.S.Submit(env)
 		line := fmt.Sprintf("%s: submit=%q", name, tailErrText(err))
 		for _, st := range sts {
