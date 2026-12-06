@@ -142,6 +142,17 @@ func (r txRequestSigner) Sign(sig protocol.Signature, sigMdHash, message []byte)
 		sig.Signature = r.Signature
 
 	case *protocol.MLDSA87Signature:
+		// Check the supplied signature before it is placed
+		if sigMdHash == nil {
+			sigMdHash = sig.Metadata().Hash()
+		}
+		var data []byte
+		data = append(data, sigMdHash...)
+		data = append(data, message...)
+		hash := sha256.Sum256(data)
+		if !protocol.VerifyMLDSA87Hash(sig.PublicKey, hash[:], r.Signature) {
+			return errors.New("the ML-DSA-87 signature does not verify")
+		}
 		sig.Signature = r.Signature
 
 	default:
