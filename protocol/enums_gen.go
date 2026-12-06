@@ -158,8 +158,11 @@ const ExecutorVersionV2Canaveral ExecutorVersion = 11
 // ExecutorVersionV2Starbase enables ML-DSA-87 user signatures (AIP-057).
 const ExecutorVersionV2Starbase ExecutorVersion = 12
 
+// ExecutorVersionV2Wallops enables signature-type policies on key books (AIP-058).
+const ExecutorVersionV2Wallops ExecutorVersion = 13
+
 // ExecutorVersionVNext is a placeholder for testing. DO NOT USE.
-const ExecutorVersionVNext ExecutorVersion = 13
+const ExecutorVersionVNext ExecutorVersion = 14
 
 // KeyPageOperationTypeUnknown is used when the key page operation is not known.
 const KeyPageOperationTypeUnknown KeyPageOperationType = 0
@@ -188,6 +191,9 @@ const KeyPageOperationTypeSetResponseThreshold KeyPageOperationType = 7
 // KeyPageOperationTypeSetAllowedTransactions sets the transaction whitelist (allowed transactions only).
 const KeyPageOperationTypeSetAllowedTransactions KeyPageOperationType = 8
 
+// KeyPageOperationTypeSetSignaturePolicy sets the signature families a key book accepts and requires.
+const KeyPageOperationTypeSetSignaturePolicy KeyPageOperationType = 9
+
 // NetworkMaintenanceOperationTypeUnknown is used when the operation type is not known.
 const NetworkMaintenanceOperationTypeUnknown NetworkMaintenanceOperationType = 0
 
@@ -214,6 +220,27 @@ const PartitionTypeBlockSummary PartitionType = 3
 
 // PartitionTypeBootstrap .
 const PartitionTypeBootstrap PartitionType = 4
+
+// SignatureFamilyUnknown is used when the signature family is not known.
+const SignatureFamilyUnknown SignatureFamily = 0
+
+// SignatureFamilyEd25519 is the Ed25519 family (LegacyED25519, ED25519, RCD1).
+const SignatureFamilyEd25519 SignatureFamily = 1
+
+// SignatureFamilySecp256k1 is the secp256k1 family (BTC, BTCLegacy, ETH, TypedData, EthereumData).
+const SignatureFamilySecp256k1 SignatureFamily = 2
+
+// SignatureFamilyRsa is the RSA family (RsaSha256).
+const SignatureFamilyRsa SignatureFamily = 3
+
+// SignatureFamilyEcdsaNist is the policy identifier of the EcdsaSha256 signature type.
+const SignatureFamilyEcdsaNist SignatureFamily = 4
+
+// SignatureFamilyMLDSA is the ML-DSA family (MLDSA87).
+const SignatureFamilyMLDSA SignatureFamily = 5
+
+// SignatureFamilySLHDSA is the SLH-DSA family (SLHDSAShake256s).
+const SignatureFamilySLHDSA SignatureFamily = 6
 
 // SignatureTypeUnknown is used when the signature type is not known.
 const SignatureTypeUnknown SignatureType = 0
@@ -271,6 +298,9 @@ const SignatureTypeEthereumData SignatureType = 17
 
 // SignatureTypeMLDSA87 represents an ML-DSA-87 (FIPS 204) signature.
 const SignatureTypeMLDSA87 SignatureType = 18
+
+// SignatureTypeSLHDSAShake256s represents an SLH-DSA-SHAKE-256s (FIPS 205) signature.
+const SignatureTypeSLHDSAShake256s SignatureType = 19
 
 // TransactionMaxUser is the highest number reserved for user transactions.
 const TransactionMaxUser TransactionMax = 48
@@ -845,7 +875,7 @@ func (v ExecutorVersion) GetEnumValue() uint64 { return uint64(v) }
 func (v *ExecutorVersion) SetEnumValue(id uint64) bool {
 	u := ExecutorVersion(id)
 	switch u {
-	case ExecutorVersionV1, ExecutorVersionV1SignatureAnchoring, ExecutorVersionV1DoubleHashEntries, ExecutorVersionV1Halt, ExecutorVersionV2, ExecutorVersionV2Baikonur, ExecutorVersionV2Vandenberg, ExecutorVersionV2Jiuquan, ExecutorVersionV2Tanegashima, ExecutorVersionV2Kourou, ExecutorVersionV2Canaveral, ExecutorVersionV2Starbase, ExecutorVersionVNext:
+	case ExecutorVersionV1, ExecutorVersionV1SignatureAnchoring, ExecutorVersionV1DoubleHashEntries, ExecutorVersionV1Halt, ExecutorVersionV2, ExecutorVersionV2Baikonur, ExecutorVersionV2Vandenberg, ExecutorVersionV2Jiuquan, ExecutorVersionV2Tanegashima, ExecutorVersionV2Kourou, ExecutorVersionV2Canaveral, ExecutorVersionV2Starbase, ExecutorVersionV2Wallops, ExecutorVersionVNext:
 		*v = u
 		return true
 	}
@@ -879,6 +909,8 @@ func (v ExecutorVersion) String() string {
 		return "v2-canaveral"
 	case ExecutorVersionV2Starbase:
 		return "v2-starbase"
+	case ExecutorVersionV2Wallops:
+		return "v2-wallops"
 	case ExecutorVersionVNext:
 		return "vnext"
 	}
@@ -932,6 +964,10 @@ func ExecutorVersionByName(name string) (ExecutorVersion, bool) {
 		return ExecutorVersionV2Starbase, true
 	case "v2-starbase":
 		return ExecutorVersionV2Starbase, true
+	case "v2wallops":
+		return ExecutorVersionV2Wallops, true
+	case "v2-wallops":
+		return ExecutorVersionV2Wallops, true
 	case "vnext":
 		return ExecutorVersionVNext, true
 	}
@@ -966,7 +1002,7 @@ func (v KeyPageOperationType) GetEnumValue() uint64 { return uint64(v) }
 func (v *KeyPageOperationType) SetEnumValue(id uint64) bool {
 	u := KeyPageOperationType(id)
 	switch u {
-	case KeyPageOperationTypeUnknown, KeyPageOperationTypeUpdate, KeyPageOperationTypeRemove, KeyPageOperationTypeAdd, KeyPageOperationTypeSetThreshold, KeyPageOperationTypeUpdateAllowed, KeyPageOperationTypeSetRejectThreshold, KeyPageOperationTypeSetResponseThreshold, KeyPageOperationTypeSetAllowedTransactions:
+	case KeyPageOperationTypeUnknown, KeyPageOperationTypeUpdate, KeyPageOperationTypeRemove, KeyPageOperationTypeAdd, KeyPageOperationTypeSetThreshold, KeyPageOperationTypeUpdateAllowed, KeyPageOperationTypeSetRejectThreshold, KeyPageOperationTypeSetResponseThreshold, KeyPageOperationTypeSetAllowedTransactions, KeyPageOperationTypeSetSignaturePolicy:
 		*v = u
 		return true
 	}
@@ -994,6 +1030,8 @@ func (v KeyPageOperationType) String() string {
 		return "setResponseThreshold"
 	case KeyPageOperationTypeSetAllowedTransactions:
 		return "setAllowedTransactions"
+	case KeyPageOperationTypeSetSignaturePolicy:
+		return "setSignaturePolicy"
 	}
 	return fmt.Sprintf("KeyPageOperationType:%d", v)
 }
@@ -1019,6 +1057,8 @@ func KeyPageOperationTypeByName(name string) (KeyPageOperationType, bool) {
 		return KeyPageOperationTypeSetResponseThreshold, true
 	case "setallowedtransactions":
 		return KeyPageOperationTypeSetAllowedTransactions, true
+	case "setsignaturepolicy":
+		return KeyPageOperationTypeSetSignaturePolicy, true
 	}
 	return 0, false
 }
@@ -1231,6 +1271,95 @@ func (v *PartitionType) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// GetEnumValue returns the value of the Signature Family
+func (v SignatureFamily) GetEnumValue() uint64 { return uint64(v) }
+
+// SetEnumValue sets the value. SetEnumValue returns false if the value is invalid.
+func (v *SignatureFamily) SetEnumValue(id uint64) bool {
+	u := SignatureFamily(id)
+	switch u {
+	case SignatureFamilyUnknown, SignatureFamilyEd25519, SignatureFamilySecp256k1, SignatureFamilyRsa, SignatureFamilyEcdsaNist, SignatureFamilyMLDSA, SignatureFamilySLHDSA:
+		*v = u
+		return true
+	}
+	if u, ok := signatureFamilyRegistry.TypeByValue(id); ok {
+		*v = u
+		return true
+	}
+	return false
+}
+
+// String returns the name of the Signature Family.
+func (v SignatureFamily) String() string {
+	switch v {
+	case SignatureFamilyUnknown:
+		return "unknown"
+	case SignatureFamilyEd25519:
+		return "ed25519"
+	case SignatureFamilySecp256k1:
+		return "secp256k1"
+	case SignatureFamilyRsa:
+		return "rsa"
+	case SignatureFamilyEcdsaNist:
+		return "ecdsa-nist"
+	case SignatureFamilyMLDSA:
+		return "mldsa"
+	case SignatureFamilySLHDSA:
+		return "slhdsa"
+	}
+	if s, ok := signatureFamilyRegistry.TypeName(v); ok {
+		return s
+	}
+	return fmt.Sprintf("SignatureFamily:%d", v)
+}
+
+// SignatureFamilyByName returns the named Signature Family.
+func SignatureFamilyByName(name string) (SignatureFamily, bool) {
+	switch strings.ToLower(name) {
+	case "unknown":
+		return SignatureFamilyUnknown, true
+	case "ed25519":
+		return SignatureFamilyEd25519, true
+	case "secp256k1":
+		return SignatureFamilySecp256k1, true
+	case "rsa":
+		return SignatureFamilyRsa, true
+	case "ecdsanist":
+		return SignatureFamilyEcdsaNist, true
+	case "ecdsa-nist":
+		return SignatureFamilyEcdsaNist, true
+	case "mldsa":
+		return SignatureFamilyMLDSA, true
+	case "slhdsa":
+		return SignatureFamilySLHDSA, true
+	}
+	if typ, ok := signatureFamilyRegistry.TypeByName(name); ok {
+		return typ, true
+	}
+	return 0, false
+}
+
+// MarshalJSON marshals the Signature Family to JSON as a string.
+func (v SignatureFamily) MarshalJSON() ([]byte, error) {
+	return json.Marshal(v.String())
+}
+
+// UnmarshalJSON unmarshals the Signature Family from JSON as a string.
+func (v *SignatureFamily) UnmarshalJSON(data []byte) error {
+	var s string
+	err := json.Unmarshal(data, &s)
+	if err != nil {
+		return err
+	}
+
+	var ok bool
+	*v, ok = SignatureFamilyByName(s)
+	if !ok || strings.ContainsRune(v.String(), ':') {
+		return fmt.Errorf("invalid Signature Family %q", s)
+	}
+	return nil
+}
+
 // GetEnumValue returns the value of the Signature Type
 func (v SignatureType) GetEnumValue() uint64 { return uint64(v) }
 
@@ -1238,7 +1367,7 @@ func (v SignatureType) GetEnumValue() uint64 { return uint64(v) }
 func (v *SignatureType) SetEnumValue(id uint64) bool {
 	u := SignatureType(id)
 	switch u {
-	case SignatureTypeUnknown, SignatureTypeLegacyED25519, SignatureTypeED25519, SignatureTypeRCD1, SignatureTypeReceipt, SignatureTypePartition, SignatureTypeSet, SignatureTypeRemote, SignatureTypeBTC, SignatureTypeBTCLegacy, SignatureTypeETH, SignatureTypeDelegated, SignatureTypeInternal, SignatureTypeAuthority, SignatureTypeRsaSha256, SignatureTypeEcdsaSha256, SignatureTypeTypedData, SignatureTypeEthereumData, SignatureTypeMLDSA87:
+	case SignatureTypeUnknown, SignatureTypeLegacyED25519, SignatureTypeED25519, SignatureTypeRCD1, SignatureTypeReceipt, SignatureTypePartition, SignatureTypeSet, SignatureTypeRemote, SignatureTypeBTC, SignatureTypeBTCLegacy, SignatureTypeETH, SignatureTypeDelegated, SignatureTypeInternal, SignatureTypeAuthority, SignatureTypeRsaSha256, SignatureTypeEcdsaSha256, SignatureTypeTypedData, SignatureTypeEthereumData, SignatureTypeMLDSA87, SignatureTypeSLHDSAShake256s:
 		*v = u
 		return true
 	}
@@ -1286,6 +1415,8 @@ func (v SignatureType) String() string {
 		return "ethereumData"
 	case SignatureTypeMLDSA87:
 		return "mldsa87"
+	case SignatureTypeSLHDSAShake256s:
+		return "slhdsaShake256s"
 	}
 	return fmt.Sprintf("SignatureType:%d", v)
 }
@@ -1333,6 +1464,8 @@ func SignatureTypeByName(name string) (SignatureType, bool) {
 		return SignatureTypeEthereumData, true
 	case "mldsa87":
 		return SignatureTypeMLDSA87, true
+	case "slhdsashake256s":
+		return SignatureTypeSLHDSAShake256s, true
 	}
 	return 0, false
 }
