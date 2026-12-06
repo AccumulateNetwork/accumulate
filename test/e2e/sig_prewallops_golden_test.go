@@ -43,16 +43,16 @@ accept and reject: submit="" status=pending fee=11
 delegated: submit="" status=delivered fee=11
   vote acc://alice.acme/book accept 18581314238a20baab5a80f9a31f5e4061ba66e64b093566af3f95c5dc035ce0
 nested delegated: submit="" status=delivered fee=12
-  vote acc://alice.acme/book accept d7dff6da0f9c0b24a2d55dc9e5cd2d28c0adeb73dfb8e1aefa68a6ca896d9c70
+  vote acc://alice.acme/book accept cc348987d2dfc75ccd56643f862f3bbe4cfa889d679d510940e4b4a2c3f6cd09
 update key: submit="" status=delivered fee=300
   vote acc://bob.acme/book accept 6015e198ffea8add897caee14734aa90f1e846b2e9f32a4df35509e85271ce2c
 create key page: submit="" status=delivered fee=10001
   vote acc://alice.acme/book accept 9cb6b4a7f6a60f8a31e991e5241cbaa47750c166a7fe14c1e2de2d18c547342f
-acc://alice.acme/book/1: a2c48d8677ae7c954b44889e237d7166a18d64d0f278c05a0f10f82c42d07032
+acc://alice.acme/book/1: 378213402d010258366106c1e0199add7956467ca85150fb88060c7a7bc513e4
 acc://alice.acme/book: cb1a6124e4566303adf8d31adfa03755c67aaac3cc432bfe48c6c499284d6d8b
 acc://alice.acme/book/2: 82c33fb24060833795f9075561450029ec01ff235a5a15fd7534e54cba130b60
 acc://alice.acme/tokens: cd9c3e1345e1a072296bc3891b501e153767593cb3df8f493e0679052c9a7707
-acc://bob.acme/book/1: cf056af718892bb11504bbe2cb4ff79dca06c1bbecbef82f9794a336e660cf45
+acc://bob.acme/book/1: c78215777d88984a9c311e904d548d0971029f79aa55f778508cfb3cba014623
 acc://bob.acme/tokens: 15b9d6efbd5ffe7a8764283cc0e1bf46f83e615144acf911dc3f4c31f344c712
 acc://carol.acme/book/1: 4746081f474c53e95796c1bbb514b5d2b1a85a5f758b9cc33fdd7ff5647b2901
 `

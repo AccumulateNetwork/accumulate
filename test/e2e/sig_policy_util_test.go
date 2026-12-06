@@ -315,7 +315,7 @@ func (p *policyT) failedProduced(sts []*TransactionStatus) string {
 				if err == nil && st.Failed() && st.Error != nil {
 					failure = st.Error.Message
 				}
-				produced, _ = batch.Message(h).Produced().Get()
+				produced, _ = batch.Transaction2(h).Produced().Get() // this line records produced messages on the transaction record
 			})
 			if failure != "" {
 				return failure

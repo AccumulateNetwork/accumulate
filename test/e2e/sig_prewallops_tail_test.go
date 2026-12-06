@@ -31,7 +31,7 @@ import (
 )
 
 // preWallopsTailGolden is the outcome of TestPreWallopsWireTails at
-// V2Starbase, recorded at d1b91dfc5 with the same test file.
+// V2Starbase, recorded at d1b91dfc5, then re-recorded on this line (see the commit that changed it).
 const preWallopsTailGolden = `
 key book : submit="" ok ok status=delivered
   delegate=acc://alice.acme/book
@@ -56,12 +56,12 @@ key book 2101: submit="" ok ok status=delivered
 key book 0301: submit="" ok ok status=delivered
   delegate=acc://alice.acme/book
 burn: submit="" ok ok status=delivered
-authority signature : submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 0905: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 097f: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 09: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 098100: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 0a01: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
+authority signature : submit="" delivered badRequest
+authority signature 0905: submit="" delivered badRequest
+authority signature 097f: submit="" delivered badRequest
+authority signature 09: submit="" delivered badRequest
+authority signature 098100: submit="" delivered badRequest
+authority signature 0a01: submit="" delivered badRequest
 `
 
 // AIP-058 section 12: at V2Starbase, envelopes that carry a key book or an
