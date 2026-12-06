@@ -32,7 +32,8 @@ func Family(typ SignatureType) (SignatureFamily, bool) {
 	case SignatureTypeBTC,
 		SignatureTypeBTCLegacy,
 		SignatureTypeETH,
-		SignatureTypeTypedData:
+		SignatureTypeTypedData,
+		SignatureTypeEthereumData:
 		return SignatureFamilySecp256k1, true
 
 	case SignatureTypeRsaSha256:
@@ -59,6 +60,10 @@ func SignatureFamilyOf(sig Signature) (SignatureFamily, bool) {
 		switch s := sig.(type) {
 		case *DelegatedSignature:
 			sig = s.Signature
+		case *EthereumDataSignature:
+			// Not a key signature, but a signature type of the secp256k1
+			// family (AIP-058 section 1, where AIP-054 is adopted)
+			return Family(s.Type())
 		case KeySignature:
 			return Family(s.Type())
 		default:

@@ -41,7 +41,7 @@ type gatedWireElement struct {
 //   - the SetSignaturePolicy key page operation from V2Wallops (AIP-058
 //     sections 3.3 and 8);
 //   - executor versions above V2Wallops from V2Wallops: the release before
-//     V2Wallops names 11 VNext and does not decode a higher value.
+//     V2Wallops names 13 VNext and does not decode a higher value.
 //
 // The fields AIP-058 adds to KeyBook and AuthoritySignature are not listed:
 // they decode from the data the release before V2Wallops keeps as extra data

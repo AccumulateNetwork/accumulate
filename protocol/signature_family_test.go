@@ -83,6 +83,7 @@ func TestSignatureFamilyOfType(t *testing.T) {
 		SignatureTypeBTCLegacy:       SignatureFamilySecp256k1,
 		SignatureTypeETH:             SignatureFamilySecp256k1,
 		SignatureTypeTypedData:       SignatureFamilySecp256k1,
+		SignatureTypeEthereumData:    SignatureFamilySecp256k1,
 		SignatureTypeRsaSha256:       SignatureFamilyRsa,
 		SignatureTypeEcdsaSha256:     SignatureFamilyEcdsaNist,
 		SignatureTypeMLDSA87:         SignatureFamilyMLDSA,
@@ -110,8 +111,13 @@ func TestSignatureFamilyOfType(t *testing.T) {
 	for typ, want := range expect {
 		sig, err := NewSignature(typ)
 		require.NoError(t, err)
-		ks, ok := sig.(KeySignature)
-		require.True(t, ok, "%v", typ)
+		// EthereumData is not a key signature but has a family (AIP-058
+		// section 1, where AIP-054 is adopted)
+		var ks Signature = sig
+		if typ != SignatureTypeEthereumData {
+			_, ok := sig.(KeySignature)
+			require.True(t, ok, "%v", typ)
+		}
 
 		f, ok := SignatureFamilyOf(ks)
 		require.True(t, ok)
@@ -264,7 +270,7 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 	t.Run("SetSignaturePolicy", func(t *testing.T) {
 		op := &SetSignaturePolicyKeyPageOperation{Accepted: []SignatureFamily{E, M}, Required: []SignatureFamily{M}}
 		require.Equal(t, KeyPageOperationTypeSetSignaturePolicy, op.Type())
-		require.Equal(t, uint64(8), op.Type().GetEnumValue())
+		require.Equal(t, uint64(9), op.Type().GetEnumValue())
 		require.Equal(t, "setSignaturePolicy", op.Type().String())
 		roundTripBinaryAndJSON(t, op, new(SetSignaturePolicyKeyPageOperation))
 

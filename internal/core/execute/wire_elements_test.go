@@ -45,7 +45,7 @@ func requireRejectedBeforeWallops(t *testing.T, env *messaging.Envelope, text st
 // For each position the encoded envelope decodes, the operation is found
 // again, and the same bytes with the operation type replaced by an unassigned
 // value do not decode, as they do not for the release before V2Wallops, which
-// does not know type 8.
+// does not know type 9.
 func TestEnvelopeSetSignaturePolicyCoverage(t *testing.T) {
 	target := reflect.TypeOf(protocol.SetSignaturePolicyKeyPageOperation{})
 	all := coveragePositions(t, func(s reflect.Type) (func() reflect.Value, []string) {
