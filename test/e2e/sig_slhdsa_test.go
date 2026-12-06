@@ -304,15 +304,15 @@ func slhdsaMemoFor(t *testing.T, signer *url.URL, version, timestamp uint64, v i
 }
 
 // From Wallops, a secondary SLHDSAShake256s signature pays one fee unit per
-// started 256 bytes of its full size S = V + 29,856: V = 256 and 257 pay 118
-// units, V = 1024 pays 121, and V = 1025 is rejected without a fee, also for a signer
+// started 256 bytes of its full size S = V + 29,856: V = 96 (S = 29,952) pays
+// 117 units, V = 97 (S = 29,953) pays 118, V = 1024 pays 121, and V = 1025 is rejected without a fee, also for a signer
 // exempt from fees (an operator page).
 func TestSLHDSAFeeBoundaries(t *testing.T) {
 	key := slhdsaKey(t, "signer")
 	for _, c := range []struct {
 		v    int
 		fees uint64
-	}{{256, 118}, {257, 118}, {1024, 121}} {
+	}{{96, 117}, {97, 118}, {1024, 121}} {
 		t.Run(fmt.Sprintf("V=%d", c.v), func(t *testing.T) {
 			sim := mldsa87Sim(t, ExecutorVersionV2Wallops)
 			alice, edKey := mldsa87Alice(t, sim)
