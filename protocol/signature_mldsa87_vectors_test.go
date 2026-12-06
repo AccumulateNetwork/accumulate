@@ -73,7 +73,7 @@ func buildMLDSA87Vectors(t *testing.T) *mldsa87Vectors {
 	require.Equal(t, pkb, pubKey)
 
 	v := &mldsa87Vectors{
-		Comment:   "AIP-057 protocol vectors: ML-DSA-87 key from a fixed seed, and an undelegated and a two-layer delegated signature of a fixed transaction. Hex-encoded.",
+		Comment:   "AIP-057 protocol vectors: ML-DSA-87 key from a fixed seed, and an undelegated, a two-layer delegated and an extended-field signature of a fixed transaction. Hex-encoded.",
 		Seed:      hex.EncodeToString(seed),
 		PublicKey: hex.EncodeToString(pkb),
 		KeyHash:   hex.EncodeToString(keyHash[:]),

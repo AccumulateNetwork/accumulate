@@ -181,7 +181,9 @@ v2-vandenberg, v2-jiuquan, v2-kourou, v2-starbase, v2-wallops
 If `bvnExecutorVersions` is missing or empty, or a label is not in this list,
 treat the feature as not active and stop and report (section 1.4). Re-check
 before each submission that uses a gated feature; a cached answer may be
-stale.
+stale. In a multi-signature flow, re-check before each signer signs a gated
+type, and again before the final submission: partitions may change version
+between signatures.
 
 ## 3. Key types, sizes, key hash and families
 
@@ -360,6 +362,8 @@ No specific package is recommended. What each part needs:
   `SK.seed`, `SK.prf`, `PK.seed` = bytes 0..95 of the key; library needs in
   section 4.4) and reject the key if it differs from bytes 96..127. Vector `keytext-slhdsa-bad-root`; the reference error is
   `invalid SLH-DSA-SHAKE-256s private key: PK.root does not match the seeds`.
+- The import check costs one full key generation (seconds in pure Dart); run
+  it, like signing, off the UI isolate.
 - Back up the 128-byte key (or its `AS5` text) separately from the mnemonic.
 - A key may produce up to 2^64 signatures and is stateless: restoring it or
   using it on two devices is safe.
@@ -383,6 +387,10 @@ written in clear, not Base58-encoded). Base58 uses the Bitcoin alphabet
 | `AS4` | ML-DSA-87 seed `xi` | 32 |
 | `AC5` | SLH-DSA key hash | 32 |
 | `AS5` | SLH-DSA 128-byte private key | 128 |
+
+As in Bitcoin, each leading zero byte of `payload || checksum` is written as
+the character `1` and decodes back to a zero byte (`keytext-slhdsa-0`: the
+`AS5` payload starts with `00`).
 
 Parsing MUST check the prefix, the exact payload length and the checksum.
 For `AS5` it MUST also check `PK.root` (section 5.2). The same construction
@@ -539,6 +547,15 @@ omitted. Fields this release does not know are kept, in received order, after
 the known fields; they are part of the metadata and are signed (vector case
 `unrecognized field`; in JSON they appear as `"$epilogue": "<hex>"`).
 
+Decoding, as the reference decoder does it: an object's known fields are read
+in ascending field number. A field number that is lower than the one before
+it (other than a repetition of a repeatable field) is an error (fields out of
+order), and so is a field number above 32. The first field number after the
+last known field of the type starts the epilogue: all remaining bytes of
+that object, from that field number on, are kept unparsed and written back
+unchanged. A wallet MUST do the same and MUST NOT drop, reorder or
+re-encode them.
+
 ### 8.2 `mldsa87` and `slhdsaShake256s` signatures
 
 Same fields and numbers as `ed25519`:
@@ -551,7 +568,7 @@ Same fields and numbers as `ed25519`:
 | 4 | Signer | url | key page or lite identity |
 | 5 | SignerVersion | uint | |
 | 6 | Timestamp | uint | required for the initiator |
-| 7 | Vote | enum | omitted for accept |
+| 7 | Vote | enum (`VoteType`) | accept = 0 (omitted), reject = 1, abstain = 2, suggest = 3; JSON names `accept`, `reject`, `abstain`, `suggest` |
 | 8 | TransactionHash | hash | `H_tx`; omitted in the metadata |
 | 9 | Memo | string | optional |
 | 10 | Data | bytes | optional |
@@ -577,11 +594,21 @@ member). `TransactionHeader` (JSON `header`):
 | 2 | Initiator | hash | `initiator` |
 | 3 | Memo | string | `memo` |
 | 4 | Metadata | bytes | `metadata` |
-| 5 to 8 | Expire, HoldUntil, Authorities, HashLock | optional, not used by the vectors | |
+| 5 | Expire | nested `ExpireOptions` (field 1 `AtTime`, a time) | `expire` |
+| 6 | HoldUntil | nested `HoldUntilOptions` (field 1 `MinorBlock`, uint) | `holdUntil` |
+| 7 | Authorities | url, repeatable | `authorities` |
+| 8 | HashLock | nested `HashLockOptions` (field 1 `HashAlgorithm` enum, 2 `Hash` bytes, 3 `Expiration` time) | `hashLock` |
+
+Fields 5 to 8 are optional and not used by the vectors. A `time` is written
+as the zigzag (signed) varint of the Unix seconds in UTC. Secondary signers
+decode transactions they did not build: a wallet that does not know a field
+of a transaction MUST keep its bytes unchanged (they are covered by `H_tx`)
+and MUST show the user that the transaction carries fields it cannot
+display.
 
 `SendTokens` body (transaction type `sendTokens` = 3; JSON `type`
 `sendTokens`): field 1 Type, field 2 `Hash` (hash, optional), field 3
-`Meta` (optional), field 4 `To` (repeated nested `TokenRecipient`; JSON
+`Meta` (optional, `bytes`; raw JSON, a legacy field), field 4 `To` (repeated nested `TokenRecipient`; JSON
 `to`). `TokenRecipient`: field 1 `Url` (url; JSON `url`), field 2 `Amount`
 (a non-negative big integer, encoded as `bytes` holding its minimal
 big-endian form; JSON `amount`, a decimal string).
@@ -604,7 +631,10 @@ JSON follows `ed25519`: `{"type": "mldsa87", "publicKey": "<hex>",
 "timestamp": 1, "transactionHash": "<hex>"}`, plus `memo`, `data` (hex) and
 `vote` when set; `"type": "slhdsaShake256s"` for SLH-DSA; `{"type":
 "delegated", "signature": {...}, "delegator": "acc://..."}` for a layer. An
-SLH-DSA signature is about 60 KB in hexadecimal JSON.
+SLH-DSA signature is about 60 KB in hexadecimal JSON. As in binary, zero and
+empty values are omitted from the JSON (`signerVersion` 0, `timestamp` 0,
+`vote` accept, empty `memo` or `data`, empty `publicKey` and `signature`,
+all-zero `transactionHash`).
 
 ### 8.3 Key page transactions and key book policy
 
@@ -766,6 +796,34 @@ Chunk boundaries: `mldsa87` `S` = 7,424 is 29 chunks and 7,425 is 30;
 signature costs 29 to 33 units (`mldsa87`) or 117 to 121 units
 (`slhdsaShake256s`).
 
+The transaction fee is the existing schedule (`protocol/fee_schedule.go`,
+`ComputeTransactionFee`), unchanged by these AIPs; a wallet computes it as it
+does today, and the vectors give it as an input. In units (100 units = 1
+credit), where `chunks` = ceil(size / 256) of the transaction's binary
+encoding (header and body, no signatures), so each 256 bytes after the first
+add the per-chunk amount below:
+
+| Body | Units |
+| --- | --- |
+| `sendTokens`, `issueTokens` | 300 + 100 per recipient after the first + 10 per chunk after the first |
+| `createLiteTokenAccount` | 300 + 10 per chunk after the first |
+| `updateKeyPage`, `updateAccountAuth` | 300 + 100 per operation after the first + 10 per chunk after the first |
+| `updateKey`, `setLiteAccountDelegate` | 300 + 10 per chunk after the first |
+| `createTokenAccount`, `createDataAccount` | 2,500 + 10 per chunk after the first |
+| `createKeyBook` | 10,000 + 10 per chunk after the first |
+| `createKeyPage` | 10,000 + 100 per key after the first + 10 per chunk after the first |
+| `createToken` | 500,000 + 10 per chunk after the first |
+| `createIdentity` | 50,000 by default (the network fee schedule may lower it for short `.acme` names, sub-identities and bare identities) + 10 per chunk after the first |
+| `burnTokens`, `lockAccount` | 10 + 10 per chunk after the first |
+| `transferCredits` | 1 + 1 per chunk after the first |
+| `releaseLockedOperation` | 1 + 10 per chunk after the first |
+| `writeData` | 10 x chunks (1 x chunks if `Scratch`), doubled if `WriteToState` |
+| `writeDataTo` | 10 x chunks |
+| `addCredits`, `burnCredits`, `acmeFaucet`, `activateProtocolVersion`, `networkMaintenance` | 0 |
+
+The fee is 0 when the principal is a partition URL or the body is not a user
+transaction. A transaction over `TransactionSizeMax` is rejected.
+
 Worked totals (vectors `fee-example-*`; a `sendTokens` to one recipient
 encoding in at most 256 bytes, transaction fee 300 units):
 
@@ -890,7 +948,7 @@ Before submitting on a book with a policy (or a policy change):
 | notAllowed (405) | `updateKey is not allowed on <page>: <book> has a signature policy; use updateKeyPage` | Section 10.5. |
 | badRequest (400) | `an updateKeyPage cannot contain more than one setSignaturePolicy operation` | Section 10.4. |
 | badRequest (400) | `setSignaturePolicy can only be applied by page 1 of a book` | Section 10.4. |
-| badRequest (400) | `invalid accepted families: ...` / `invalid required families: ...` | Order, duplicate or `unknown` (`signature families are not in ascending order: slhdsa before mldsa`, `duplicate signature family ...`). |
+| badRequest (400) | `invalid accepted families: ...` / `invalid required families: ...` | Order, duplicate or `unknown` (`signature families are not in ascending order: slhdsa before mldsa`, `duplicate signature family ...`, `a signature family set cannot contain unknown`). |
 | badRequest (400) | `signature family <f> is not enabled` | Family not active. |
 | badRequest (400) | `the required families [...] are not a subset of the accepted families [...]` | Section 10.4. |
 | unauthorized (403) | `setSignaturePolicy requires the accept vote of <book>` | Book's own vote missing. |
@@ -920,13 +978,32 @@ the vectors of section 13:
 - passes the ACVP files and every `neg-*` vector.
 
 If no Dart library meets them, bind a C implementation that does through
-`dart:ffi` and run the same vectors against the binding.
+`dart:ffi` and run the same vectors against the binding. The public liboqs
+SIG API is not sufficient: it has no key generation from a seed for ML-DSA or
+SLH-DSA, so it cannot meet the key generation properties above. Bind
+`keypair_internal` and the internal sign of the implementation, for example
+mldsa-native and slhdsa-c.
+
+- Unicode: Dart has no built-in Unicode normalizer. Refuse a non-ASCII
+  mnemonic or passphrase unless an NFKD implementation is available (a
+  package or a platform channel); never skip normalization silently
+  (section 4.1).
+- Caller randomness: if the library takes `rnd` or `addrnd` from the caller,
+  check that it uses it: the same value gives the same signature, different
+  values give different signatures, and `rnd` = 0 (or `addrnd` = `PK.seed`)
+  reproduces the vector signature.
 
 - Randomness: `Random.secure()` from `dart:math`, or the C library's own
   generator. Read the full 32 bytes; fail if the generator fails.
-- SLH-DSA signing takes about a second on a desktop and longer on phones. Run
-  it in a background isolate (`Isolate.run`), never on the UI isolate; show
-  progress; guard against a second signing (section 7).
+- SLH-DSA signing takes about 1 s in C or Go on a desktop; a pure Dart
+  implementation took 70 to 78 s per signature on a desktop in the kit's
+  tests, and phones are slower. Run it in a background isolate
+  (`Isolate.run`), never on the UI isolate; show progress; guard against a
+  second signing (section 7).
+- Isolates share no memory: a guard set inside `Isolate.run` protects
+  nothing. Compute `H_md`, `H_tx` and `M` and take the guard on the UI
+  isolate, sign the 32-byte `M` in the background isolate, and verify and
+  complete the signature on return.
 - Seeds: keep `xi`, the 128-byte SLH-DSA key and the mnemonic in the
   platform's secure storage (Android Keystore-backed encryption, iOS
   Keychain), zero buffers after use where the language allows, and never log
@@ -962,6 +1039,8 @@ field of pre-hash groups needs no OID mapping.
 | `acvp-slhdsa-shake256s.json#sigGen` | `sigGen`, external, `pure`, deterministic and not deterministic | pure signing of `message` with `context` gives `signature`; deterministic groups use `addrnd = PK.seed`, the others use `addrnd = additionalRandomness` (a library that cannot take a caller `addrnd` checks those by verification) |
 | `acvp-slhdsa-shake256s.json#sigGen-prehash` | `sigGen`, external, `preHash` | pure verification of `signature` over `message` with `context` MUST fail |
 | `acvp-slhdsa-shake256s.json#sigVer` | `sigVer`, external, `pure` | pure verification gives `testPassed` |
+| `acvp-slhdsa-shake256s.json#sigGen-internal` | `sigGen`, `signatureInterface` = `internal` | not applicable to a wallet (do not call `slh_sign_internal`) |
+| `acvp-slhdsa-shake256s.json#sigVer-internal` | `sigVer`, `signatureInterface` = `internal` | not applicable to a wallet |
 
 ### 13.2 Protocol signing chain (existing files)
 
@@ -1079,7 +1158,11 @@ How to use each kind:
 - `neg-*` with `mutation`: apply it to the base vector's signature, encode,
   compare length and SHA-256, and check that your pre-submission structural
   check rejects it.
-- `neg-*-initiator-*`: your builder must never produce these transactions.
+- `neg-*-initiator-*`: reproduce `transactionHash`, `signedMessage` and
+  `signature` from `transaction` and `metadataHash`; check that your
+  builder's transaction for the base vector differs from `transaction`; and
+  check that your pre-submission check (header `Initiator` equals `H_md` of
+  the signature) refuses it.
 - `enc-*`: encode from the JSON and compare `binary`; decode `binary` and
   compare the JSON; compare `binarySha256`.
 
