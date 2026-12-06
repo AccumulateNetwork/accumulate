@@ -60,6 +60,18 @@ func FormatAS4(seed []byte) string {
 	return format2(seed, "AS4")
 }
 
+// FormatAC5 formats the hash of an SLH-DSA-SHAKE-256s public key as an
+// Accumulate AC5 address.
+func FormatAC5(hash []byte) string {
+	return format2(hash, "AC5")
+}
+
+// FormatAS5 formats an SLH-DSA-SHAKE-256s private key, stored as its 128-byte
+// FIPS 205 encoding, as an Accumulate AS5 address.
+func FormatAS5(key []byte) string {
+	return format2(key, "AS5")
+}
+
 // FormatFA formats the hash of a Factom public key as a Factom FA address.
 func FormatFA(hash []byte) string {
 	return format1(hash, 0x5f, 0xb1)

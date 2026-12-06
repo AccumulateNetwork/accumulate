@@ -299,7 +299,7 @@ func LiteAuthorityForKey(pubKey []byte, signatureType SignatureType) *url.URL {
 		keyHash = BTCHash(pubKey)
 	case SignatureTypeETH:
 		keyHash = ETHhash(pubKey)
-	case SignatureTypeED25519, SignatureTypeLegacyED25519, SignatureTypeMLDSA87:
+	case SignatureTypeED25519, SignatureTypeLegacyED25519, SignatureTypeMLDSA87, SignatureTypeSLHDSAShake256s:
 		h := sha256.Sum256(pubKey)
 		keyHash = h[:]
 	default:

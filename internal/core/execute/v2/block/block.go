@@ -99,6 +99,10 @@ type Block struct {
 	// node collecting a block holds globals from the state it started with,
 	// not the state of the block it collects (#4659 review).
 	executorVersion protocol.ExecutorVersion
+
+	// collected is true for a block that is only being collected into staging,
+	// which does not know the pending executor version.
+	collected bool
 }
 
 func (b *Block) Params() execute.BlockParams { return b.BlockParams }

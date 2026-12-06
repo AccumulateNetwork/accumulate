@@ -81,6 +81,9 @@ type AuthorityValidator interface {
 type AuthVote struct {
 	Source *url.URL
 	Vote   protocol.VoteType
+
+	// Families are the signature families of the vote (AIP-058 section 6.1).
+	Families []protocol.SignatureFamily
 }
 
 // PrincipalValidator validates the principal for a specific type of transaction.

@@ -100,7 +100,8 @@ func PublicKeyHash(key []byte, typ SignatureType) ([]byte, error) {
 		SignatureTypeLegacyED25519,
 		SignatureTypeRsaSha256,
 		SignatureTypeEcdsaSha256,
-		SignatureTypeMLDSA87:
+		SignatureTypeMLDSA87,
+		SignatureTypeSLHDSAShake256s:
 		return doSha256(key), nil
 
 	case SignatureTypeRCD1:

@@ -527,6 +527,8 @@ func sizedSignature(t testing.TB, typ SignatureType, layers, v int) Signature {
 		switch typ {
 		case SignatureTypeMLDSA87:
 			sig = &MLDSA87Signature{PublicKey: make([]byte, MLDSA87PublicKeySize), Signature: make([]byte, MLDSA87SignatureSize), Signer: signer, SignerVersion: 1, Timestamp: 1, Memo: m, Data: d}
+		case SignatureTypeSLHDSAShake256s:
+			sig = &SLHDSAShake256sSignature{PublicKey: make([]byte, SLHDSAShake256sPublicKeySize), Signature: make([]byte, SLHDSAShake256sSignatureSize), Signer: signer, SignerVersion: 1, Timestamp: 1, Memo: m, Data: d}
 		case SignatureTypeED25519:
 			sig = &ED25519Signature{PublicKey: make([]byte, 32), Signature: make([]byte, 64), Signer: signer, SignerVersion: 1, Timestamp: 1, Memo: m, Data: d}
 		case SignatureTypeLegacyED25519:

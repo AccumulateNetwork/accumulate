@@ -386,7 +386,7 @@ func (b *Block) ProcessAll(envelopes []*messaging.Envelope) []*execute.ProcessRe
 
 		// The whole-envelope signature type check Process applies first
 		// (AIP-057); a refused envelope is its own outcome, like a malformed one.
-		err := b.checkEnvelopeSignatureTypes(env)
+		err := b.checkEnvelopeWireElements(env)
 		if err != nil {
 			results[i] = &execute.ProcessResult{Error: errors.UnknownError.Wrap(err), Shard: -1}
 			continue

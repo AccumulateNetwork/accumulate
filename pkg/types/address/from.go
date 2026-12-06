@@ -107,6 +107,24 @@ func FromMLDSA87Seed(seed []byte) (*PrivateKey, error) {
 	return FromPrivateKeyBytes(seed, protocol.SignatureTypeMLDSA87)
 }
 
+// FromSLHDSAShake256sPrivateKey returns the SLH-DSA-SHAKE-256s private key
+// with the 128-byte FIPS 205 encoding SK.seed || SK.prf || PK.seed || PK.root.
+// It rejects a key whose PK.root does not match its seeds.
+func FromSLHDSAShake256sPrivateKey(priv []byte) (*PrivateKey, error) {
+	return FromPrivateKeyBytes(priv, protocol.SignatureTypeSLHDSAShake256s)
+}
+
+// FromSLHDSAShake256sSeeds generates the SLH-DSA-SHAKE-256s private key from
+// the three 32-byte FIPS 205 key generation values SK.seed || SK.prf ||
+// PK.seed.
+func FromSLHDSAShake256sSeeds(seeds []byte) (*PrivateKey, error) {
+	priv, err := protocol.SLHDSAShake256sKeyFromSeeds(seeds)
+	if err != nil {
+		return nil, err
+	}
+	return FromSLHDSAShake256sPrivateKey(priv)
+}
+
 func FromPrivateKeyBytes(priv []byte, typ protocol.SignatureType) (*PrivateKey, error) {
 	var pub []byte
 	switch typ {
@@ -185,6 +203,14 @@ func FromPrivateKeyBytes(priv []byte, typ protocol.SignatureType) (*PrivateKey, 
 		// The private key is the 32-byte seed
 		var err error
 		pub, err = protocol.MLDSA87KeyFromSeed(priv)
+		if err != nil {
+			return nil, err
+		}
+
+	case protocol.SignatureTypeSLHDSAShake256s:
+		// The private key is the 128-byte FIPS 205 encoding
+		var err error
+		pub, err = protocol.SLHDSAShake256sPublicKey(priv)
 		if err != nil {
 			return nil, err
 		}

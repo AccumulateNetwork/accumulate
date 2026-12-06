@@ -138,6 +138,7 @@ func (x *Executor) collectWith(batch *database.Batch, params execute.BlockParams
 		staging:         x.staging().Begin(),
 		positions:       new(positionCache),
 		executorVersion: version,
+		collected:       true,
 	}
 
 	c := b.classify(envelopes)

@@ -129,6 +129,17 @@ func (b SignatureBuilder) PrivateKey(key any) SignatureBuilder {
 		return b
 	}
 
+	// A preset type must sign with a key of its own family: a key of another
+	// family cannot be used by that type's signer
+	if b.signer.Type != 0 {
+		want, ok1 := protocol.Family(b.signer.Type)
+		got, ok2 := protocol.Family(addr.GetType())
+		if ok1 && ok2 && want != got {
+			b.errorf(errors.BadRequest, "cannot sign as %v with a %v key", b.signer.Type, addr.GetType())
+			return b
+		}
+	}
+
 	b.signer.Signer = signing.PrivateKey(sk)
 	if b.signer.Type == 0 {
 		b.signer.Type = addr.GetType()

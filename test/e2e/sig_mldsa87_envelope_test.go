@@ -49,7 +49,13 @@ func mldsa87Authority(t *testing.T, sim *Sim, key *address.PrivateKey, page *url
 	for i := 0; i < depth; i++ {
 		id := AccountUrl(fmt.Sprintf("deleg%02d", i))
 		if i == 0 {
-			MakeIdentity(t, sim.DatabaseFor(id), id, pk)
+			// Add the key hash directly: MakeIdentity refuses a 64-byte
+			// public key (SLH-DSA-SHAKE-256s)
+			MakeIdentity(t, sim.DatabaseFor(id), id)
+			UpdateAccount(t, sim.DatabaseFor(id), id.JoinPath("book", "1"), func(p *KeyPage) {
+				h := sha256.Sum256(pk)
+				p.AddKeySpec(&KeySpec{PublicKeyHash: h[:]})
+			})
 			CreditCredits(t, sim.DatabaseFor(id), id.JoinPath("book", "1"), 1e9)
 		} else {
 			MakeIdentity(t, sim.DatabaseFor(id), id)

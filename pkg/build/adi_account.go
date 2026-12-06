@@ -160,10 +160,31 @@ func (b *KeyPageBuilder) GenerateKey(typ protocol.SignatureType, seedParts ...an
 		b.AddKey(addr)
 		return addr
 
+	case protocol.SignatureTypeSLHDSAShake256s:
+		addr, err := address.FromSLHDSAShake256sSeeds(slhdsaSeedsFromSeed(seed))
+		if err != nil {
+			b.errorf(errors.BadRequest, "generate key: %w", err)
+			return nil
+		}
+		b.AddKey(addr)
+		return addr
+
 	default:
 		b.errorf(errors.BadRequest, "generating %v keys is not supported", typ)
 		return nil
 	}
+}
+
+// slhdsaSeedsFromSeed derives the three 32-byte SLH-DSA key generation values
+// (SK.seed, SK.prf, PK.seed) from a seed with HKDF-SHA256. The output is
+// deterministic, for test and simulation keys.
+func slhdsaSeedsFromSeed(seed [32]byte) []byte {
+	reader := hkdf.New(sha256.New, seed[:], nil, []byte("accumulate-slhdsa-keygen"))
+	seeds := make([]byte, 96)
+	if _, err := io.ReadFull(reader, seeds); err != nil {
+		panic(err) // HKDF cannot fail for 96 bytes
+	}
+	return seeds
 }
 
 func ecdsaFromSeed(c elliptic.Curve, seed [32]byte) *ecdsa.PrivateKey {

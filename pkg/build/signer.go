@@ -62,6 +62,9 @@ func (k signerShim) SetPublicKey(sig protocol.Signature) error {
 	case *protocol.MLDSA87Signature:
 		sig.PublicKey = pk
 
+	case *protocol.SLHDSAShake256sSignature:
+		sig.PublicKey = pk
+
 	// case *protocol.BTCSignature:
 	// case *protocol.BTCLegacySignature:
 	// case *protocol.ETHSignature:
@@ -109,6 +112,24 @@ func (k signerShim) Sign(sig protocol.Signature, sigMdHash, message []byte) erro
 		data = append(data, message...)
 		hash := sha256.Sum256(data)
 		sig.Signature, err = k.Signer.Sign(hash[:])
+
+	case *protocol.SLHDSAShake256sSignature:
+		// The signer must produce a hedged SLH-DSA-SHAKE-256s signature of
+		// the hash under [protocol.SLHDSAContext]. The signature is checked
+		// before it is released.
+		var data []byte
+		data = append(data, sigMdHash...)
+		data = append(data, message...)
+		hash := sha256.Sum256(data)
+		var out []byte
+		out, err = k.Signer.Sign(hash[:])
+		if err != nil {
+			break
+		}
+		if !protocol.VerifySLHDSAShake256sHash(sig.PublicKey, hash[:], out) {
+			return errors.InternalError.With("SLH-DSA signer produced a signature that does not verify")
+		}
+		sig.Signature = out
 
 	default:
 		return fmt.Errorf("unsupported key type %v", sig.Type())
