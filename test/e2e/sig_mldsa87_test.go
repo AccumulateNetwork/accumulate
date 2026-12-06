@@ -157,9 +157,8 @@ func innerKeySig(sig Signature) Signature {
 
 // From Starbase the structural check applies to every signer, including a
 // partition signer, which pays no fee. Before Starbase the result is unchanged.
-// The activated version is 11, the version after Starbase: VNext at
-// d1b91dfc5, where this test was written, and V2Wallops since AIP-058, which
-// moved VNext to 12 (a value d1b91dfc5 cannot decode).
+// The activated version is 13, the version after Starbase on this line (12):
+// V2Wallops since AIP-058, which moved VNext to 14.
 func TestMLDSA87FeeExemptSignerSize(t *testing.T) {
 	memo := strings.Repeat("m", 1100)
 

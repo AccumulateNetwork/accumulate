@@ -30,6 +30,7 @@ import (
 	. "gitlab.com/accumulatenetwork/accumulate/protocol"
 	. "gitlab.com/accumulatenetwork/accumulate/test/harness"
 	. "gitlab.com/accumulatenetwork/accumulate/test/helpers"
+	"gitlab.com/accumulatenetwork/accumulate/test/simulator"
 	acctesting "gitlab.com/accumulatenetwork/accumulate/test/testing"
 )
 
@@ -77,63 +78,87 @@ func cloneSLHDSA(t *testing.T, env *messaging.Envelope) (*messaging.Envelope, *S
 // envelope that fails to decode. From Wallops the same envelope executes.
 func TestSLHDSAEnvelopeGate(t *testing.T) {
 	key := slhdsaKey(t, "signer")
+	modes := []struct {
+		name   string
+		bridge bool
+		opts   []simulator.Option
+	}{
+		{"", false, nil},
+		{" bridge", true, []simulator.Option{simulator.CertificateConsensus(nil)}},
+		{" sharded", false, []simulator.Option{simulator.ExecutionShards(4)}},
+	}
 	for _, depth := range []int{0, 1, 20} {
 		for _, version := range []ExecutorVersion{0, ExecutorVersionV2Kourou, ExecutorVersionV2Starbase, ExecutorVersionV2Wallops} {
-			t.Run(fmt.Sprintf("%s depth %d", versionName(version), depth), func(t *testing.T) {
-				sim := mldsa87Sim(t, version)
-				alice, edKey := mldsa87Alice(t, sim)
-				page := alice.JoinPath("book", "1")
-				signer, delegators := mldsa87Authority(t, sim, key, page, depth)
-
-				// Both the Ed25519 key and the SLH-DSA key must sign
-				UpdateAccount(t, sim.DatabaseFor(page), page, func(p *KeyPage) { p.AcceptThreshold = 2 })
-
-				env := MustBuild(t, build.Transaction().For(alice, "tokens").
-					BurnTokens(1, AcmePrecisionPower).
-					SignWith(page).Version(1).Timestamp(1).PrivateKey(edKey))
-				sig := MustBuild(t, build.SignatureForTransaction(env.Transaction[0]).
-					Url(signer).Delegators(delegators...).Version(1).Timestamp(1).PrivateKey(key))
-				require.Len(t, sig.Signatures, 1)
-				require.IsType(t, (*SLHDSAShake256sSignature)(nil), innerKeySig(sig.Signatures[0]))
-				env.Signatures = append(env.Signatures, sig.Signatures...)
-				txid := env.Transaction[0].ID()
-
-				if version.V2WallopsEnabled() {
-					// Each delegation layer takes a few blocks
-					sim.SubmitSuccessfully(env)
-					sim.StepUntilN(400,
-						Txn(txid).Succeeds())
-					return
+			for _, mode := range modes {
+				if version == 0 && mode.name == " sharded" {
+					continue // the v1 executor has no sharded execution
 				}
-
-				credits := GetAccount[*KeyPage](t, sim.DatabaseFor(page), page).CreditBalance
-				requireNothingExecuted := func() {
-					t.Helper()
-					st := txnStatus(t, sim, alice, txid)
-					require.NotEqual(t, errors.Pending, st.Code, "the transaction is pending")
-					require.NotEqual(t, errors.Delivered, st.Code, "the transaction was delivered")
-					require.Zero(t, st.Code, "a status was recorded")
-					require.Equal(t, credits, GetAccount[*KeyPage](t, sim.DatabaseFor(page), page).CreditBalance, "a fee was charged")
+				if version.V2WallopsEnabled() && mode.name != "" {
+					continue // the accepting path is the same in every mode
 				}
+				t.Run(fmt.Sprintf("%s depth %d%s", versionName(version), depth, mode.name), func(t *testing.T) {
+					sim := mldsa87Sim(t, version, mode.opts...)
+					alice, edKey := mldsa87Alice(t, sim)
+					page := alice.JoinPath("book", "1")
+					signer, delegators := mldsa87Authority(t, sim, key, page, depth)
 
-				// Validation (CheckTx) rejects the envelope as a whole
-				_, err := sim.S.Submit(env.Copy())
-				require.ErrorContains(t, err, "unsupported signature type slhdsaShake256s")
-				sim.StepN(3)
-				requireNothingExecuted()
+					// Both the Ed25519 key and the SLH-DSA key must sign
+					UpdateAccount(t, sim.DatabaseFor(page), page, func(p *KeyPage) { p.AcceptThreshold = 2 })
 
-				// Block execution rejects it as a whole if a block carries it
-				injected := false
-				sim.SetBlockHookFor(alice, func(_ execute.BlockParams, envs []*messaging.Envelope) ([]*messaging.Envelope, bool) {
-					injected = true
-					return append(envs, env.Copy()), false
+					env := MustBuild(t, build.Transaction().For(alice, "tokens").
+						BurnTokens(1, AcmePrecisionPower).
+						SignWith(page).Version(1).Timestamp(1).PrivateKey(edKey))
+					sig := MustBuild(t, build.SignatureForTransaction(env.Transaction[0]).
+						Url(signer).Delegators(delegators...).Version(1).Timestamp(1).PrivateKey(key))
+					require.Len(t, sig.Signatures, 1)
+					require.IsType(t, (*SLHDSAShake256sSignature)(nil), innerKeySig(sig.Signatures[0]))
+					env.Signatures = append(env.Signatures, sig.Signatures...)
+					txid := env.Transaction[0].ID()
+
+					if version.V2WallopsEnabled() {
+						// Each delegation layer takes a few blocks
+						sim.SubmitSuccessfully(env)
+						sim.StepUntilN(400,
+							Txn(txid).Succeeds())
+						return
+					}
+
+					credits := GetAccount[*KeyPage](t, sim.DatabaseFor(page), page).CreditBalance
+					requireNothingExecuted := func() {
+						t.Helper()
+						st := txnStatus(t, sim, alice, txid)
+						require.NotEqual(t, errors.Pending, st.Code, "the transaction is pending")
+						require.NotEqual(t, errors.Delivered, st.Code, "the transaction was delivered")
+						require.Zero(t, st.Code, "a status was recorded")
+						require.Equal(t, credits, GetAccount[*KeyPage](t, sim.DatabaseFor(page), page).CreditBalance, "a fee was charged")
+					}
+
+					// Validation (CheckTx) rejects the envelope as a whole
+					_, err := sim.S.Submit(env.Copy())
+					require.ErrorContains(t, err, "unsupported signature type slhdsaShake256s")
+					sim.StepN(3)
+					requireNothingExecuted()
+
+					// Block execution rejects it as a whole if a block carries it
+					injected := false
+					sim.SetBlockHookFor(alice, func(_ execute.BlockParams, envs []*messaging.Envelope) ([]*messaging.Envelope, bool) {
+						injected = true
+						return append(envs, env.Copy()), false
+					})
+					err = sim.S.Step()
+					require.True(t, injected)
+					if mode.bridge {
+						// The bridge logs and drops the envelope, as for an
+						// envelope that fails to decode
+						require.NoError(t, err)
+					} else {
+						require.ErrorContains(t, err, "deliver envelope")
+						require.ErrorContains(t, err, "unsupported signature type slhdsaShake256s")
+					}
+					sim.StepN(5)
+					requireNothingExecuted()
 				})
-				err = sim.S.Step()
-				require.True(t, injected)
-				require.ErrorContains(t, err, "deliver envelope")
-				require.ErrorContains(t, err, "unsupported signature type slhdsaShake256s")
-				requireNothingExecuted()
-			})
+			}
 		}
 	}
 }

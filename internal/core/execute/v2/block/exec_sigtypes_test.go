@@ -173,3 +173,43 @@ func TestClassifySkipsMLDSA87BeforeStarbase(t *testing.T) {
 	require.Len(t, c.streams, 1)
 	require.Equal(t, []int{1, 2}, c.user)
 }
+
+// A collected block never admits the network update that only a pending
+// Wallops would admit: it is held in staging and released without the
+// envelope check, so admitting what an executing peer refuses (pending below
+// Wallops) would leave the joining node holding what its peers do not. At
+// pending Wallops the executing block admits it and the collected block does
+// not, which only means it is executed by Process instead of staged.
+func TestCollectedBlockDoesNotAdmitTheWallopsNetworkUpdate(t *testing.T) {
+	op := &protocol.SetSignaturePolicyKeyPageOperation{Accepted: []protocol.SignatureFamily{protocol.SignatureFamilyMLDSA}}
+	update := &messaging.Envelope{Messages: []messaging.Message{&messaging.SyntheticMessage{
+		Message: &messaging.SequencedMessage{
+			Source:      protocol.DnUrl(),
+			Destination: protocol.PartitionUrl("BVN0"),
+			Number:      1,
+			Message: &messaging.NetworkUpdate{Accounts: []*protocol.NetworkAccountUpdate{{
+				Name: protocol.Operators,
+				Body: &protocol.UpdateKeyPage{Operation: []protocol.KeyPageOperation{op}},
+			}}},
+		},
+		Signature: &protocol.ED25519Signature{},
+	}}}
+
+	for _, pending := range []protocol.ExecutorVersion{protocol.ExecutorVersionV2Starbase, protocol.ExecutorVersionV2Wallops} {
+		x := newSigTypesExecutor()
+		x.globals().Active.ExecutorVersion = protocol.ExecutorVersionV2Starbase
+		x.globals().Pending.ExecutorVersion = pending
+
+		// Executing: judged with the live pending version
+		exec := &Block{Executor: x, executorVersion: protocol.ExecutorVersionV2Starbase}
+		if pending.V2WallopsEnabled() {
+			require.NoError(t, exec.checkEnvelopeWireElements(update), "pending %v", pending)
+		} else {
+			require.ErrorIs(t, exec.checkEnvelopeWireElements(update), errors.BadRequest, "pending %v", pending)
+		}
+
+		// Collected: refused whatever the executing peers' pending version is
+		coll := &Block{Executor: x, executorVersion: protocol.ExecutorVersionV2Starbase, collected: true}
+		require.ErrorIs(t, coll.checkEnvelopeWireElements(update), errors.BadRequest, "pending %v", pending)
+	}
+}

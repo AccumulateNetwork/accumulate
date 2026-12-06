@@ -9,7 +9,6 @@ package block
 import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
-	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
 // checkEnvelopeWireElements applies [execute.CheckEnvelopeWireElements] with
@@ -26,14 +25,20 @@ func (x *Executor) checkEnvelopeWireElements(envelope *messaging.Envelope) error
 // checkEnvelopeWireElements applies [execute.CheckEnvelopeWireElements] with
 // the executor version of the block being processed, so every node decides a
 // committed envelope the same way whatever its executor last loaded. The
-// pending version is the executor's own for an executing block. A collected
-// block does not know it, so it takes the latest: classification then admits
-// what only the pending version could admit (a network update's
-// SetSignaturePolicy from the Directory Network, see
-// [execute.CheckEnvelopeWireElements]) and leaves the decision to execution,
-// which applies that operation only for an authentic network update.
+// pending version is the executor's own for an executing block.
+//
+// A collected block does not know the pending version, and it must not guess
+// high: an envelope it admits is held in staging and released without this
+// check, so admitting what executing peers refuse (a network update's
+// SetSignaturePolicy from the Directory Network, before the partition has
+// received the activation of V2Wallops) would leave the joining node holding
+// what its peers do not. It takes the pending version to be the active one
+// and refuses the exception. The error is on the safe side: an envelope that
+// is not staged is executed by Process, which decides it with the live
+// pending version, and a message the peers delivered is covered by the pulled
+// state.
 func (b *Block) checkEnvelopeWireElements(envelope *messaging.Envelope) error {
-	pending := protocol.ExecutorVersionLatest
+	pending := b.executorVersion
 	if !b.collected {
 		pending = b.Executor.globals().Pending.ExecutorVersion
 	}

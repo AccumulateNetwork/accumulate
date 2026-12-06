@@ -16,6 +16,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	. "gitlab.com/accumulatenetwork/accumulate/protocol"
 	. "gitlab.com/accumulatenetwork/accumulate/test/helpers"
+	"gitlab.com/accumulatenetwork/accumulate/test/simulator"
 )
 
 // At V2Starbase, a SetSignaturePolicy operation or an executor version above
@@ -23,7 +24,7 @@ import (
 // network update from the Directory Network, rejects the whole envelope in
 // validation and in block execution, as the release before V2Wallops rejects
 // an envelope it cannot decode. This holds for the executor called directly
-// and through the ABCI layer (which encodes and decodes each envelope). The
+// in the sharded mode and through the consensus bridge, which logs and drops it. The
 // envelope also holds a valid Ed25519-signed transaction, which does not
 // execute.
 func TestWallopsEnvelopeGatePositions(t *testing.T) {
@@ -88,14 +89,20 @@ func TestWallopsEnvelopeGatePositions(t *testing.T) {
 		}},
 	}
 
-	// The ABCI variants of main have no counterpart here: this line's
-	// envelope result mapping is tested in pkg/consensus/adapter.
-	for _, useABCI := range []bool{false} {
+	modes := []struct {
+		name   string
+		bridge bool
+		opts   []simulator.Option
+	}{
+		{"", false, nil},
+		{" bridge", true, []simulator.Option{simulator.CertificateConsensus(nil)}},
+		{" sharded", false, []simulator.Option{simulator.ExecutionShards(4)}},
+	}
+	for _, mode := range modes {
 		for _, p := range positions {
-			name := p.name
+			name := p.name + mode.name
 			t.Run(name, func(t *testing.T) {
-				_ = useABCI
-				sim := mldsa87Sim(t, ExecutorVersionV2Starbase)
+				sim := mldsa87Sim(t, ExecutorVersionV2Starbase, mode.opts...)
 				alice, edKey := mldsa87Alice(t, sim)
 				page := alice.JoinPath("book", "1")
 
@@ -136,9 +143,8 @@ func TestWallopsEnvelopeGatePositions(t *testing.T) {
 				})
 				err = sim.S.Step()
 				require.True(t, injected)
-				if useABCI {
-					// The ABCI layer records the failure as the result of
-					// the envelope (code Failed, no data), as for an
+				if mode.bridge {
+					// The bridge logs and drops the envelope, as for an
 					// envelope that fails to decode
 					require.NoError(t, err)
 				} else {
