@@ -384,10 +384,15 @@ func (x UserSignature) verifyCanPay(batch *database.Batch, ctx *userSigContext) 
 	// In all other cases, verify the signer has at least 0.01 credits
 	minFee := protocol.FeeSignature.GetEnumValue()
 
-	// For an ML-DSA-87 signature, validation checks the full signature fee
-	if ctx.keySig.Type() == protocol.SignatureTypeMLDSA87 &&
-		ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() &&
-		ctx.fee.AsUInt64() > minFee {
+	// For a post-quantum signature, validation checks the full signature fee
+	pq := false
+	switch ctx.keySig.Type() {
+	case protocol.SignatureTypeMLDSA87:
+		pq = ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled()
+	case protocol.SignatureTypeSLHDSAShake256s:
+		pq = ctx.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled()
+	}
+	if pq && ctx.fee.AsUInt64() > minFee {
 		minFee = ctx.fee.AsUInt64()
 	}
 	if !ctx.signer.CanDebitCredits(minFee) {
