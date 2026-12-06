@@ -1,4 +1,4 @@
-// Copyright 2025 The Accumulate Authors
+// Copyright 2026 The Accumulate Authors
 //
 // Use of this source code is governed by an MIT-style
 // license that can be found in the LICENSE file or at
@@ -8,6 +8,7 @@ package e2e
 
 import (
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 
@@ -320,6 +321,9 @@ func (p *policyT) failedProduced(sts []*TransactionStatus) string {
 				return failure
 			}
 			queue = append(queue, produced...)
+			if os.Getenv("SIGPOLICY_DEBUG") != "" {
+				p.Logf("failedProduced: %v on %v produced %v", id, part.ID, produced)
+			}
 		}
 	}
 	return ""

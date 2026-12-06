@@ -1,4 +1,4 @@
-// Copyright 2025 The Accumulate Authors
+// Copyright 2026 The Accumulate Authors
 //
 // Use of this source code is governed by an MIT-style
 // license that can be found in the LICENSE file or at
@@ -286,7 +286,7 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 		empty := new(SetSignaturePolicyKeyPageOperation)
 		b, err = empty.MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "0108", hex.EncodeToString(b))
+		require.Equal(t, "0109", hex.EncodeToString(b))
 	})
 
 	t.Run("Non-canonical sets decode", func(t *testing.T) {

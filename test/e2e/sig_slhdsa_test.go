@@ -693,7 +693,8 @@ func TestSLHDSASameKeyOneVote(t *testing.T) {
 	var refused bool
 	for _, st := range sts {
 		if st.Error != nil {
-			require.ErrorContains(t, st.AsError(), "invalid timestamp")
+			// This line words a used timestamp differently (#4132)
+			require.Regexp(t, "invalid timestamp|has already been used", st.AsError().Error())
 			refused = true
 		}
 	}
