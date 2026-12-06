@@ -590,13 +590,13 @@ func TestSLHDSAShake256sFeeExamples(t *testing.T) {
 		memo, layers  int
 		size, v, fees int
 	}{
-		{"no memo", 0, 0, 29931, 75, 1},
-		{"300-byte memo", 300, 0, 30234, 378, 2},
-		{"one delegation", 0, 1, 29960, 104, 2},
-		{"two delegations", 0, 2, 29991, 135, 3},
-		{"946-byte memo", 946, 0, 30880, 1024, 4},
-		{"178-byte memo", 178, 0, 29931 + 3 + 178, 256, 1},
-		{"179-byte memo", 179, 0, 29931 + 3 + 179, 257, 2},
+		{"no memo", 0, 0, 29931, 75, 117},
+		{"300-byte memo", 300, 0, 30234, 378, 119},
+		{"one delegation", 0, 1, 29960, 104, 119},
+		{"two delegations", 0, 2, 29991, 135, 120},
+		{"946-byte memo", 946, 0, 30880, 1024, 121},
+		{"178-byte memo", 178, 0, 29931 + 3 + 178, 256, 118},
+		{"179-byte memo", 179, 0, 29931 + 3 + 179, 257, 118},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -634,6 +634,18 @@ func TestSLHDSAShake256sFeeExamples(t *testing.T) {
 		require.Equal(t, 7294, a.Size)
 	})
 
+	t.Run("Chunks by full size", func(t *testing.T) {
+		// S = 29,952 and 29,953 give 117 and 118 chunks
+		const f = SLHDSAShake256sPublicKeySize + SLHDSAShake256sSignatureSize
+		for _, c := range []struct{ s, chunks int }{{29952, 117}, {29953, 118}} {
+			sig := sizedSignature(t, SignatureTypeSLHDSAShake256s, 0, c.s-f)
+			require.NotNil(t, sig)
+			fee, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Wallops)
+			require.NoError(t, err)
+			require.Equal(t, Fee(c.chunks), fee, "S=%d", c.s)
+		}
+	})
+
 	t.Run("Initiator", func(t *testing.T) {
 		sig := slhdsaFeeKey(0)
 		txn := mldsa87TestTxn(sig)
@@ -645,13 +657,13 @@ func TestSLHDSAShake256sFeeExamples(t *testing.T) {
 		require.NoError(t, err)
 		txnFee, err := s.ComputeTransactionFee(txn)
 		require.NoError(t, err)
-		require.Equal(t, Fee(300), sigFee+txnFee-FeeSignature)
+		require.Equal(t, Fee(416), sigFee+txnFee-FeeSignature)
 
 		// An MLDSA87 initiator and an SLHDSAShake256s second signature
 		ml := &MLDSA87Signature{PublicKey: make([]byte, MLDSA87PublicKeySize), Signature: make([]byte, MLDSA87SignatureSize), Signer: url.MustParse("acc://alice.acme/book/1"), SignerVersion: 1, Timestamp: 1733356800000, TransactionHash: [32]byte{1}}
 		mlFee, err := s.ComputeSignatureFeeForVersion(ml, ExecutorVersionV2Wallops)
 		require.NoError(t, err)
-		require.Equal(t, Fee(301), mlFee+txnFee-FeeSignature+sigFee)
+		require.Equal(t, Fee(445), mlFee+txnFee-FeeSignature+sigFee)
 	})
 }
 
@@ -676,7 +688,7 @@ func TestSLHDSAShake256sStructureAndFee(t *testing.T) {
 				require.Equal(t, c.v, sz.Variable)
 				fee, err := s.ComputeSignatureFeeForVersion(sig, ExecutorVersionV2Wallops)
 				require.NoError(t, err)
-				require.Equal(t, Fee(c.chunks+layers), fee, "L=%d V=%d", layers, c.v)
+				require.Equal(t, Fee((c.v+SLHDSAShake256sPublicKeySize+SLHDSAShake256sSignatureSize+255)/256+layers), fee, "L=%d V=%d", layers, c.v)
 			}
 		}
 	})

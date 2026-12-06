@@ -304,15 +304,15 @@ func slhdsaMemoFor(t *testing.T, signer *url.URL, version, timestamp uint64, v i
 }
 
 // From Wallops, a secondary SLHDSAShake256s signature pays one fee unit per
-// started 256 bytes of its variable part: V = 256 and 257 pay 1 and 2 units,
-// V = 1024 pays 4, and V = 1025 is rejected without a fee, also for a signer
+// started 256 bytes of its full size S = V + 29,856: V = 256 and 257 pay 118
+// units, V = 1024 pays 121, and V = 1025 is rejected without a fee, also for a signer
 // exempt from fees (an operator page).
 func TestSLHDSAFeeBoundaries(t *testing.T) {
 	key := slhdsaKey(t, "signer")
 	for _, c := range []struct {
 		v    int
 		fees uint64
-	}{{256, 1}, {257, 2}, {1024, 4}} {
+	}{{256, 118}, {257, 118}, {1024, 121}} {
 		t.Run(fmt.Sprintf("V=%d", c.v), func(t *testing.T) {
 			sim := mldsa87Sim(t, ExecutorVersionV2Wallops)
 			alice, edKey := mldsa87Alice(t, sim)
@@ -587,7 +587,7 @@ func TestSLHDSASecondarySignature(t *testing.T) {
 				if c.delegated {
 					b = b.Delegator(page)
 				}
-				b.InitMerkle = c.merkle
+				b.InitMerkle = c.merkle //nolint:staticcheck // SA1019: deliberately tests that the Merkle initiator is refused
 				env = MustBuild(t, b)
 			}
 			initSig := innerKeySig(env.Signatures[0]).(KeySignature)
@@ -618,7 +618,7 @@ func TestSLHDSASecondarySignature(t *testing.T) {
 
 			if !c.delegated {
 				after := GetAccount[*KeyPage](t, sim.DatabaseFor(alice), page).CreditBalance
-				require.Equal(t, FeeSignature.AsUInt64(), before-after)
+				require.Equal(t, 117*FeeSignature.AsUInt64(), before-after)
 			}
 		})
 	}
