@@ -321,9 +321,6 @@ func (p *policyT) failedProduced(sts []*TransactionStatus) string {
 				return failure
 			}
 			queue = append(queue, produced...)
-			if os.Getenv("SIGPOLICY_DEBUG") != "" {
-				p.Logf("failedProduced: %v on %v produced %v", id, part.ID, produced)
-			}
 		}
 	}
 	return ""
