@@ -8,7 +8,6 @@ package e2e
 
 import (
 	"math/big"
-	"os"
 	"strings"
 	"testing"
 
