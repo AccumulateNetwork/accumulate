@@ -213,3 +213,45 @@ func TestCollectedBlockDoesNotAdmitTheWallopsNetworkUpdate(t *testing.T) {
 		require.ErrorIs(t, coll.checkEnvelopeWireElements(update), errors.BadRequest, "pending %v", pending)
 	}
 }
+
+// Staging classifies a block's envelopes before any of them runs, so before
+// Wallops an envelope that contains an SLHDSAShake256s signature or a
+// SetSignaturePolicy operation is not staged, as one that cannot be
+// normalized is not (AIP-061 section 10, AIP-058 sections 3.3 and 8). From
+// Wallops it is.
+func TestClassifySkipsWallopsElementsBeforeWallops(t *testing.T) {
+	alice := protocol.AccountUrl("alice", "tokens")
+	withSLH := func(env *messaging.Envelope) *messaging.Envelope {
+		slh := &protocol.SLHDSAShake256sSignature{Signer: alice, SignerVersion: 1, Timestamp: 1}
+		env.Messages = append(env.Messages, &messaging.SignatureMessage{Signature: slh, TxID: alice.WithTxID([32]byte{1})})
+		return env
+	}
+	withPolicy := func(env *messaging.Envelope) *messaging.Envelope {
+		txn := &protocol.Transaction{
+			Header: protocol.TransactionHeader{Principal: protocol.AccountUrl("alice", "book", "1")},
+			Body: &protocol.UpdateKeyPage{Operation: []protocol.KeyPageOperation{
+				&protocol.SetSignaturePolicyKeyPageOperation{Accepted: []protocol.SignatureFamily{protocol.SignatureFamilyMLDSA}},
+			}},
+		}
+		env.Messages = append(env.Messages, &messaging.TransactionMessage{Transaction: txn})
+		return env
+	}
+
+	for name, with := range map[string]func(*messaging.Envelope) *messaging.Envelope{"SLHDSAShake256s": withSLH, "SetSignaturePolicy": withPolicy} {
+		for _, collected := range []bool{false, true} {
+			b := stageTestBlock(t)
+			b.collected = collected
+			b.executorVersion = protocol.ExecutorVersionV2Starbase
+			c := b.classify([]*messaging.Envelope{with(synthEnv(1, alice)), with(userEnv(alice)), userEnv(alice)})
+			require.Empty(t, c.streams, "%s collected=%v: a synthetic envelope was staged before Wallops", name, collected)
+			require.Equal(t, []int{2}, c.user, "%s collected=%v", name, collected)
+
+			// The block's version decides, not the executor's own globals
+			b.executorVersion = protocol.ExecutorVersionV2Wallops
+			b.Executor.globals().Active.ExecutorVersion = protocol.ExecutorVersionV2Starbase
+			c = b.classify([]*messaging.Envelope{with(synthEnv(1, alice)), with(userEnv(alice)), userEnv(alice)})
+			require.Len(t, c.streams, 1, "%s collected=%v", name, collected)
+			require.Equal(t, []int{1, 2}, c.user, "%s collected=%v", name, collected)
+		}
+	}
+}
