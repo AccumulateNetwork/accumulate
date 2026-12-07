@@ -233,7 +233,12 @@ func TestClassifySkipsWallopsElementsBeforeWallops(t *testing.T) {
 				&protocol.SetSignaturePolicyKeyPageOperation{Accepted: []protocol.SignatureFamily{protocol.SignatureFamilyMLDSA}},
 			}},
 		}
-		env.Messages = append(env.Messages, &messaging.TransactionMessage{Transaction: txn})
+		// The transaction is signed: an envelope with an unsigned
+		// transaction cannot be normalized and is skipped at any version
+		sig := &protocol.ED25519Signature{PublicKey: []byte{1, 2, 3}, Signer: alice, SignerVersion: 1, Timestamp: 1, TransactionHash: txn.ID().Hash()}
+		env.Messages = append(env.Messages,
+			&messaging.TransactionMessage{Transaction: txn},
+			&messaging.SignatureMessage{Signature: sig, TxID: txn.ID()})
 		return env
 	}
 
