@@ -18,7 +18,11 @@ import (
 
 // Validate converts the message to a delivery and validates it. Validate
 // returns an error if the message is not a [message.LegacyMessage].
-func (x *Executor) Validate(envelope *messaging.Envelope, _ bool) ([]*protocol.TransactionStatus, error) {
+//
+// If recheck is true the envelope has already passed a full Validate, and the
+// mempool replays the stored bytes unchanged, so cryptographic verification of
+// user signatures is skipped. All state-dependent checks still run.
+func (x *Executor) Validate(envelope *messaging.Envelope, recheck bool) ([]*protocol.TransactionStatus, error) {
 	batch := x.db.Begin(false)
 	defer batch.Discard()
 
@@ -38,6 +42,7 @@ func (x *Executor) Validate(envelope *messaging.Envelope, _ bool) ([]*protocol.T
 	d.Block = new(Block)
 	d.Block.Executor = x
 	d.messages = messages
+	d.recheck = recheck
 	d.state = orderedMap[[32]byte, *chain.ProcessTransactionState]{cmp: func(u, v [32]byte) int { return bytes.Compare(u[:], v[:]) }}
 
 	// Process each message

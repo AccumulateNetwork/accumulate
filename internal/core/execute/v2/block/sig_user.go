@@ -111,8 +111,9 @@ func (x UserSignature) check(batch *database.Batch, ctx *userSigContext) error {
 		verifySignature = protocol.VerifyUserSignatureV1
 	}
 
-	// Verify the signature signs the transaction
-	if !verifySignature(sig, ctx.transaction) {
+	// Verify the signature signs the transaction. On CheckTx recheck the same
+	// envelope bytes were already verified, so skip the cryptography.
+	if !ctx.recheck && !verifySignature(sig, ctx.transaction) {
 		return errors.Unauthenticated.WithFormat("invalid signature")
 	}
 
