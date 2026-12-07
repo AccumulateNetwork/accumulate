@@ -33,6 +33,7 @@ type Chain struct {
 	intermediate map[chainIntermediateMapKey]values.Value[[]byte]
 	elementIndex map[chainElementIndexMapKey]values.Value[uint64]
 	element      map[chainElementMapKey]values.Value[[]byte]
+	restoredAt   values.Value[uint64]
 }
 
 func (c *Chain) Key() *record.Key { return c.key }
@@ -147,6 +148,14 @@ func (c *Chain) newElement(k chainElementKey) values.Value[[]byte] {
 	return values.NewValue(c.logger.L, c.store, c.key.Append("Element", k.Index), false, values.Wrapped(values.BytesWrapper))
 }
 
+func (c *Chain) RestoredAt() values.Value[uint64] {
+	return values.GetOrCreate(c, &c.restoredAt, (*Chain).newRestoredAt)
+}
+
+func (c *Chain) newRestoredAt() values.Value[uint64] {
+	return values.NewValue(c.logger.L, c.store, c.key.Append("RestoredAt"), false, values.Wrapped(values.UintWrapper))
+}
+
 func (c *Chain) Resolve(key *record.Key) (record.Record, *record.Key, error) {
 	if key.Len() == 0 {
 		return nil, nil, errors.InternalError.With("bad key for chain (1)")
@@ -206,6 +215,8 @@ func (c *Chain) Resolve(key *record.Key) (record.Record, *record.Key, error) {
 		}
 		v := c.Element(index)
 		return v, key.SliceI(2), nil
+	case "RestoredAt":
+		return c.RestoredAt(), key.SliceI(1), nil
 	default:
 		return nil, nil, errors.InternalError.With("bad key for chain (12)")
 	}
@@ -244,6 +255,9 @@ func (c *Chain) IsDirty() bool {
 			return true
 		}
 	}
+	if values.IsDirty(c.restoredAt) {
+		return true
+	}
 
 	return false
 }
@@ -268,6 +282,9 @@ func (c *Chain) Walk(opts record.WalkOptions, fn record.WalkFunc) error {
 	}
 	if !opts.IgnoreIndices {
 		values.WalkMap(&err, c.element, c.newElement, nil, opts, fn)
+	}
+	if !opts.IgnoreIndices {
+		values.WalkField(&err, c.restoredAt, c.newRestoredAt, opts, fn)
 	}
 	return err
 }
@@ -294,6 +311,7 @@ func (c *Chain) Commit() error {
 	for _, v := range c.element {
 		values.Commit(&err, v)
 	}
+	values.Commit(&err, c.restoredAt)
 
 	return err
 }

@@ -196,6 +196,21 @@ func (v *RestoreVisitor) VisitAccount(acct *Account, i int) error {
 			return errors.UnknownError.WithFormat("restore %v: %w", acct.Url, err)
 		}
 	}
+
+	// The restored counts, last: the head, mark points and hash index above
+	// may span several commits, and a record means the chain's restore
+	// completed. Written into the current batch, so it commits with or after
+	// the account's last commit.
+	for _, c := range acct.Chains {
+		mgr, err := record.ChainByName(c.Name)
+		if err != nil {
+			return errors.UnknownError.WithFormat("get %s chain: %w", c.Name, err)
+		}
+		err = c.RecordRestoredCount(mgr.Inner())
+		if err != nil {
+			return errors.UnknownError.WithFormat("restore %s chain: %w", c.Name, err)
+		}
+	}
 	return nil
 }
 

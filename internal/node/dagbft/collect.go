@@ -239,7 +239,7 @@ func (s *Service) requestHandoff(req handoffRequest) error {
 func (s *Service) performResume() error {
 	s.mu.RLock()
 	collecting, overrun, awaiting := s.collecting, s.bufferOverrun, s.awaitingSeed
-	q, round := s.lastBlockIndex, s.lastLeaderRound
+	q, round, at := s.lastBlockIndex, s.lastLeaderRound, s.lastBlockTime
 	s.mu.RUnlock()
 	switch {
 	case !collecting:
@@ -249,7 +249,7 @@ func (s *Service) performResume() error {
 	case awaiting:
 		return errors.NotReady.WithFormat("%s: no consensus checkpoint matched block %d, so this node does not know the round its state was produced at", s.config.Partition.ID, q)
 	}
-	return s.performHandoffAt(q, round)
+	return s.performHandoffAt(q, round, at)
 }
 
 // performHandoff runs in the block production loop. It reads the system
@@ -272,27 +272,31 @@ func (s *Service) performHandoff(q uint64) error {
 		return errors.NotReady.WithFormat("%s: the join buffer overran; the join must start again", s.config.Partition.ID)
 	}
 
-	round, err := s.pulledRound(q)
+	round, at, err := s.pulledBlock(q)
 	if err != nil {
 		return err
 	}
-	return s.performHandoffAt(q, round)
+	if err := s.adoptPulledState(round); err != nil {
+		return err
+	}
+	return s.performHandoffAt(q, round, at)
 }
 
-// pulledRound reads the system ledger of the state the join pulled and
-// returns the leader round that committed block q. A ledger that names
-// another block is not the state q is (Conflict); one that records no round
-// says nothing about which collected group is the next block (NotReady).
-func (s *Service) pulledRound(q uint64) (types.Round, error) {
+// pulledBlock reads the system ledger of the state the join pulled and
+// returns the leader round that committed block q and the time it records for
+// q. A ledger that names another block is not the state q is (Conflict); one
+// that records no round says nothing about which collected group is the next
+// block (NotReady).
+func (s *Service) pulledBlock(q uint64) (types.Round, time.Time, error) {
 	var ledger *protocol.SystemLedger
 	err := s.config.Database.View(func(batch *database.Batch) error {
 		return batch.Account(protocol.PartitionUrl(s.config.Partition.ID).JoinPath(protocol.Ledger)).Main().GetAs(&ledger)
 	})
 	if err != nil {
-		return 0, errors.UnknownError.WithFormat("%s: read the pulled state's system ledger: %w", s.config.Partition.ID, err)
+		return 0, time.Time{}, errors.UnknownError.WithFormat("%s: read the pulled state's system ledger: %w", s.config.Partition.ID, err)
 	}
 	if ledger.Index != q {
-		return 0, errors.Conflict.WithFormat("%s: cannot hand off at block %d: the state's system ledger is block %d",
+		return 0, time.Time{}, errors.Conflict.WithFormat("%s: cannot hand off at block %d: the state's system ledger is block %d",
 			s.config.Partition.ID, q, ledger.Index)
 	}
 	if ledger.LeaderRound == 0 {
@@ -300,9 +304,9 @@ func (s *Service) pulledRound(q uint64) (types.Round, error) {
 		// about which collected group is the next block. Counting groups
 		// from where the node stood cannot stand in for it (#4351, #4362);
 		// the join waits for a state that records one.
-		return 0, errors.NotReady.WithFormat("%s: the state at block %d records no leader round", s.config.Partition.ID, q)
+		return 0, time.Time{}, errors.NotReady.WithFormat("%s: the state at block %d records no leader round", s.config.Partition.ID, q)
 	}
-	return types.Round(ledger.LeaderRound), nil
+	return types.Round(ledger.LeaderRound), ledgerBlockTime(ledger), nil
 }
 
 // seedBelow is how far below the first state a joining node proves its
@@ -338,21 +342,81 @@ const seedBelowDepth = 8 * seedBelow
 // A state at or below seedBelow is of a network a few blocks old, with no
 // round that far under it, and a DAG shallower than seedBelowDepth may not
 // hold one: the node then orders from the state's own round, and that state
-// is refused as it always was. It is called with the lock held.
-func (s *Service) seed(stateRound types.Round) {
-	depth := s.config.NodeConfig.DAGGCDepth
-	if depth == 0 {
-		depth = consensus.DefaultDAGGCDepth
-	}
-	from := stateRound
-	if stateRound > seedBelow && depth >= seedBelowDepth {
-		from = stateRound - seedBelow
+// is refused as it always was.
+//
+// It orders with the committees seedCommittee chose -- its own schedule when
+// committees is nil -- and holds the state at stateRound (Node.StateAt), so
+// it orders up to the round limit above it (#4593). It is called with the
+// lock held.
+func (s *Service) seed(stateRound types.Round, committees []*types.Committee) {
+	from := seedRound(stateRound, s.config.NodeConfig.DAGGCDepth)
+	if committees != nil {
+		if err := s.node.Committees().Replace(committees); err != nil {
+			s.logger.Error("Taking the state's committees", "partition", s.config.Partition.ID, "error", err)
+		}
+		s.committee = committees[len(committees)-1]
 	}
 	s.node.Rejoin(from)
+	s.node.StateAt(stateRound)
 	s.awaitingSeed = false
 	s.seedFloor = from + bullshark.RescueWindow
 	s.logger.Info("Joining: consensus orders from below the round of the first proven state; handing off above the rescue window",
 		"partition", s.config.Partition.ID, "stateRound", stateRound, "round", from, "handoffAbove", s.seedFloor)
+}
+
+// seedRound is the round seed orders from below a state at stateRound.
+func seedRound(stateRound, depth types.Round) types.Round {
+	if depth == 0 {
+		depth = consensus.DefaultDAGGCDepth
+	}
+	if stateRound > seedBelow && depth >= seedBelowDepth {
+		return stateRound - seedBelow
+	}
+	return stateRound
+}
+
+// seedCommittee decides the committees a joining node seeded below a state
+// at stateRound orders with (#4593), or nil to keep its own schedule. It
+// orders nothing at or below the seed, so it needs the committee of every
+// round above it:
+//
+//   - its own schedule, with the state's committee scheduled after it if
+//     that is the one after its last, when the schedule's first committee
+//     orders every round from the seed: a schedule built from a state at
+//     start begins with that state's committee, which orders no round below
+//     its activation round;
+//   - the state's committee alone, when it took over at or below the seed;
+//   - the committee before it, as the state's ledger records it, and then
+//     the state's, when that one took over at or below the seed. The node
+//     then authors and votes from the state's activation round, so a change
+//     whose new quorum needs it is not left without it.
+//
+// Otherwise two changes activate between the seed and the state, and the
+// state is refused (Conflict): a later state is not.
+func (s *Service) seedCommittee(stateRound types.Round) ([]*types.Committee, error) {
+	c, prevEpoch, prev, err := s.stateCommittee()
+	if err != nil {
+		return nil, errors.NotReady.Wrap(err)
+	}
+	from := seedRound(stateRound, s.config.NodeConfig.DAGGCDepth)
+	switch {
+	case s.adoptCommittee(c, prevEpoch) && s.node.Committees().Committees()[0].ActivationRound <= from:
+		s.seedRefusals.Store(0)
+		return nil, nil
+	case c.ActivationRound <= from:
+		s.seedRefusals.Store(0)
+		return []*types.Committee{c}, nil
+	case prev != nil && prev.ActivationRound <= from:
+		s.seedRefusals.Store(0)
+		return []*types.Committee{prev, c}, nil
+	}
+	err = errors.Conflict.WithFormat("%s: the state at round %d names the committee of epoch %d from round %d, after epoch %d, and this node knows no committee for the rounds above round %d below that",
+		s.config.Partition.ID, stateRound, c.Epoch, c.ActivationRound, prevEpoch, from)
+	if n := s.seedRefusals.Add(1); n%10 == 0 {
+		s.logger.Error("Joining: every pulled state names committees this node cannot order the rounds above its seed with",
+			"partition", s.config.Partition.ID, "refusals", n, "error", err)
+	}
+	return nil, err
 }
 
 // CollectedRound is the highest leader round of any group this node has
@@ -418,7 +482,8 @@ func (s *Service) checkRound(q uint64, round types.Round) error {
 
 // performHandoffAt leaves collecting mode at block q, whose system ledger
 // records the leader round it was committed at, and produces the buffered
-// groups committed at a round above that one, in order, from q + 1.
+// groups committed at a round above that one, in order, from q + 1. The first
+// one's time is raised above at, block q's time (consensus spec, "Restart").
 //
 // Consensus commits leaders in one order on every node, so a group is in the
 // pulled state exactly when its round is at or below the state's round: the
@@ -446,7 +511,7 @@ func (s *Service) checkRound(q uint64, round types.Round) error {
 // here is buffered and neither executed nor anchored (#4402), and the join
 // can sync again and hand off again. The error is returned so the join
 // counts the attempt.
-func (s *Service) performHandoffAt(q uint64, round types.Round) error {
+func (s *Service) performHandoffAt(q uint64, round types.Round, at time.Time) error {
 	s.mu.Lock()
 	if err := s.checkRound(q, round); err != nil {
 		s.mu.Unlock()
@@ -455,18 +520,21 @@ func (s *Service) performHandoffAt(q uint64, round types.Round) error {
 
 	// The groups at or below the round are in the state; the rest, in the
 	// order consensus committed them, are the blocks after it.
-	var groups []*CollectedGroup
+	var groups, held []*CollectedGroup
 	for _, g := range s.buffer {
 		if g.Round() > round {
 			groups = append(groups, g)
+		} else {
+			held = append(held, g)
 		}
 	}
-	inState := len(s.buffer) - len(groups)
+	inState := len(held)
 	s.buffer = nil
 	s.bufferBytes = 0
 	s.collecting = false
 	s.heldBlock = 0
 	s.lastBlockIndex = q
+	s.lastBlockTime = at
 	s.lastLeaderRound = round
 	s.mu.Unlock()
 
@@ -479,8 +547,8 @@ func (s *Service) performHandoffAt(q uint64, round types.Round) error {
 	// the executor as behind by them for ever and every restarted validator
 	// refused user submissions for good (run 20261008T170913Z: 125 on BVN1,
 	// 50 on the Directory; consensus spec, invariant 9).
-	for i := 0; i < inState; i++ {
-		s.node.ReportExecuted()
+	for _, g := range held {
+		s.node.ReportExecuted(g.Round())
 	}
 
 	for i, g := range groups {
@@ -494,7 +562,7 @@ func (s *Service) performHandoffAt(q uint64, round types.Round) error {
 		// this the executor reads as permanently behind by the size of the
 		// buffer, and past MaxExecutionLag a joined validator's primary
 		// proposes empty headers for ever (consensus spec, invariant 9).
-		s.node.ReportExecuted()
+		s.node.ReportExecuted(g.Round())
 	}
 	return nil
 }
@@ -604,14 +672,36 @@ func (s *Service) stageThroughNow(block uint64) error {
 	if overrun {
 		return errors.NotReady.WithFormat("%s: the join buffer overran; the join must start again", s.config.Partition.ID)
 	}
-	round, err := s.pulledRound(q)
+	round, _, err := s.pulledBlock(q)
 	if err != nil {
 		return err
+	}
+	s.mu.RLock()
+	awaiting := s.awaitingSeed
+	s.mu.RUnlock()
+	if !awaiting {
+		err = s.adoptPulledState(round)
+		if errors.Is(err, errors.Conflict) {
+			s.mu.Lock()
+			s.dropPosition(round)
+			s.mu.Unlock()
+			awaiting, err = true, nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	var committees []*types.Committee
+	if awaiting {
+		committees, err = s.seedCommittee(round)
+		if err != nil {
+			return err
+		}
 	}
 
 	s.mu.Lock()
 	if s.awaitingSeed {
-		s.seed(round)
+		s.seed(round, committees)
 	}
 	if err := s.checkRound(q, round); err != nil {
 		s.mu.Unlock()
@@ -784,19 +874,12 @@ func (s *Service) pruneCommitted(certs []*types.Certificate, blockIndex uint64) 
 		if len(cert.Header.Payload) == 0 {
 			continue
 		}
-		digests := make([]types.BatchDigest, 0, len(cert.Header.Payload))
-		for _, entry := range cert.Header.Payload {
-			digests = append(digests, entry.Digest)
-		}
 		where := fmt.Sprintf("block %d", blockIndex)
 		if blockIndex == 0 {
 			where = "collected while joining"
 		}
 		prunedBy := fmt.Sprintf("%s round %d cert %s author %x",
 			where, cert.Header.Round, cert.Digest().String()[:16], cert.Header.Author[:4])
-		commit := worker.CommitInfo{Cert: cert.Digest().String(), Detail: prunedBy}
-		for _, w := range s.node.Workers() {
-			w.PruneCommitted(digests, commit)
-		}
+		s.node.PruneCommitted(cert, worker.CommitInfo{Cert: cert.Digest().String(), Detail: prunedBy})
 	}
 }
