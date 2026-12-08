@@ -33,6 +33,10 @@ type bundle struct {
 	// first use.
 	sigIndex *bundleSigIndex
 
+	// txnIndex indexes the messages with a transaction by hash. It is built
+	// on first use.
+	txnIndex *bundleTxnIndex
+
 	// additional is an additional bundle of messages that should be processed
 	// after this one.
 	additional []messaging.Message

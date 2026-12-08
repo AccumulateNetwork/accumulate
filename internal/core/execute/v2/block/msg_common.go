@@ -212,20 +212,98 @@ func (m *MessageContext) callMessageValidator(batch *database.Batch, msg messagi
 	return st, errors.UnknownError.Wrap(err)
 }
 
+// bundleTxnIndex indexes the messages of a bundle that carry a transaction.
+type bundleTxnIndex struct {
+	// baikonur is whether block anchors were unwrapped when the index was
+	// built.
+	baikonur bool
+
+	// candidates maps a transaction hash to the positions, in bundle order,
+	// of the messages that carry a transaction with that hash, remote or not.
+	candidates map[[32]byte][]int
+
+	// stop is the position of the first message whose check panicked, or the
+	// number of messages. Messages at or after stop are not indexed.
+	stop int
+}
+
+// bundleTxnView is the message the bundle transaction lookup examines.
+func bundleTxnView(msg messaging.Message, baikonur bool) messaging.Message {
+	// Look inside block anchors
+	if blk, ok := msg.(*messaging.BlockAnchor); ok && baikonur {
+		return blk.Anchor
+	}
+	return msg
+}
+
+// bundleTxnMatch is the per-message check of the bundle transaction lookup.
+func bundleTxnMatch(msg messaging.Message, hash [32]byte, baikonur bool) (*protocol.Transaction, bool) {
+	txn, ok := messaging.UnwrapAs[messaging.MessageWithTransaction](bundleTxnView(msg, baikonur))
+	if ok &&
+		txn.GetTransaction().Body.Type() != protocol.TransactionTypeRemote &&
+		txn.Hash() == hash {
+		return txn.GetTransaction(), true
+	}
+	return nil, false
+}
+
+// buildTxnIndex records, for each message that carries a transaction, the
+// hash of that transaction. Remote placeholders are included because a
+// placeholder may be resolved in place, which keeps its hash and drops the
+// remote body; the lookup applies the remote check when it runs. A lookup
+// checks its candidates in order with the same per-message check as the
+// ordered scan, and falls back to the ordered scan if stop was reached early,
+// so a message whose check panics is reached only when the scan would have
+// reached it.
+func (b *bundle) buildTxnIndex(baikonur bool) *bundleTxnIndex {
+	x := &bundleTxnIndex{baikonur: baikonur, candidates: map[[32]byte][]int{}, stop: len(b.messages)}
+	for i, msg := range b.messages {
+		h, ok, panicked := bundleTxnHash(bundleTxnView(msg, baikonur))
+		if panicked {
+			x.stop = i
+			break
+		}
+		if ok {
+			x.candidates[h] = append(x.candidates[h], i)
+		}
+	}
+	return x
+}
+
+func bundleTxnHash(msg messaging.Message) (h [32]byte, ok, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			h, ok, panicked = [32]byte{}, false, true
+		}
+	}()
+	txn, ok := messaging.UnwrapAs[messaging.MessageWithTransaction](msg)
+	if !ok {
+		return h, false, false
+	}
+	_ = txn.GetTransaction().Body.Type()
+	return txn.Hash(), true, false
+}
+
 // getTransaction loads a transaction from the database or from the message bundle.
 func (b *bundle) getTransaction(batch *database.Batch, hash [32]byte) (*protocol.Transaction, error) {
-	// Look in the bundle
-	for _, msg := range b.messages {
-		// Look inside block anchors
-		if blk, ok := msg.(*messaging.BlockAnchor); ok && b.Executor.globals.Active.ExecutorVersion.V2BaikonurEnabled() {
-			msg = blk.Anchor
+	// Look in the bundle. The index gives the same answer as scanning
+	// b.messages in order; see buildTxnIndex.
+	baikonur := b.Executor.globals.Active.ExecutorVersion.V2BaikonurEnabled()
+	if b.txnIndex == nil || b.txnIndex.baikonur != baikonur {
+		b.txnIndex = b.buildTxnIndex(baikonur)
+	}
+	for _, i := range b.txnIndex.candidates[hash] {
+		if txn, ok := bundleTxnMatch(b.messages[i], hash, baikonur); ok {
+			return txn, nil
 		}
-
-		txn, ok := messaging.UnwrapAs[messaging.MessageWithTransaction](msg)
-		if ok &&
-			txn.GetTransaction().Body.Type() != protocol.TransactionTypeRemote &&
-			txn.Hash() == hash {
-			return txn.GetTransaction(), nil
+	}
+	if b.txnIndex.stop < len(b.messages) {
+		// The index stops at a message whose check could not be completed.
+		// Scan as before so that message is evaluated exactly as it was.
+		for _, msg := range b.messages {
+			if txn, ok := bundleTxnMatch(msg, hash, baikonur); ok {
+				return txn, nil
+			}
 		}
 	}
 
