@@ -239,24 +239,83 @@ func (b *bundle) getTransaction(batch *database.Batch, hash [32]byte) (*protocol
 	return txn.GetTransaction(), nil
 }
 
-// GetSignatureAs loads a Signature from the database or from the message bundle.
-func (b *bundle) GetSignatureAs(batch *database.Batch, hash [32]byte) (protocol.Signature, error) {
-	// Look in the bundle
-	if b.sigIndex == nil {
-		b.sigIndex = map[[32]byte]messaging.MessageWithSignature{}
-		for _, msg := range b.messages {
-			sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
-			if !ok {
-				continue
-			}
-			h := sig.Hash()
-			if _, dup := b.sigIndex[h]; !dup {
-				b.sigIndex[h] = sig
-			}
+// bundleSigIndex indexes the messages of a bundle that carry a signature.
+type bundleSigIndex struct {
+	// first maps a signature message hash to the position of the first
+	// message in the bundle with that hash.
+	first map[[32]byte]int
+
+	// stop is the position of the first message whose hash panicked, or the
+	// number of messages. Messages at or after stop are not indexed.
+	stop int
+}
+
+// bundleSigMatch is the per-message check of the bundle signature lookup.
+func bundleSigMatch(msg messaging.Message, hash [32]byte) (messaging.MessageWithSignature, bool) {
+	sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
+	if ok && sig.Hash() == hash {
+		return sig, true
+	}
+	return nil, false
+}
+
+// buildSigIndex hashes each message with a signature once. A lookup that
+// finds its hash before stop returns the message the ordered scan would have
+// returned. A lookup that does not falls back to the ordered scan if stop was
+// reached early, so a message whose hash panics is reached only when the scan
+// would have reached it.
+func (b *bundle) buildSigIndex() *bundleSigIndex {
+	x := &bundleSigIndex{first: map[[32]byte]int{}, stop: len(b.messages)}
+	for i, msg := range b.messages {
+		h, ok, panicked := bundleSigHash(msg)
+		if panicked {
+			x.stop = i
+			break
+		}
+		if !ok {
+			continue
+		}
+		if _, dup := x.first[h]; !dup {
+			x.first[h] = i
 		}
 	}
-	if sig, ok := b.sigIndex[hash]; ok {
+	return x
+}
+
+func bundleSigHash(msg messaging.Message) (h [32]byte, ok, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			h, ok, panicked = [32]byte{}, false, true
+		}
+	}()
+	sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
+	if !ok {
+		return h, false, false
+	}
+	return sig.Hash(), true, false
+}
+
+// GetSignatureAs loads a Signature from the database or from the message bundle.
+func (b *bundle) GetSignatureAs(batch *database.Batch, hash [32]byte) (protocol.Signature, error) {
+	// Look in the bundle. The index gives the same answer as scanning
+	// b.messages in order for the first message with a signature whose hash
+	// matches; see buildSigIndex.
+	if b.sigIndex == nil {
+		b.sigIndex = b.buildSigIndex()
+	}
+	if i, ok := b.sigIndex.first[hash]; ok {
+		// Not rehashed: no path changes the hash of a bundle message
+		sig, _ := messaging.UnwrapAs[messaging.MessageWithSignature](b.messages[i])
 		return sig.GetSignature(), nil
+	}
+	if b.sigIndex.stop < len(b.messages) {
+		// The index stops at a message whose hash could not be computed.
+		// Scan as before so that message is evaluated exactly as it was.
+		for _, msg := range b.messages {
+			if sig, ok := bundleSigMatch(msg, hash); ok {
+				return sig.GetSignature(), nil
+			}
+		}
 	}
 
 	// Look in the database

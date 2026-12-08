@@ -29,9 +29,9 @@ type bundle struct {
 	// messages is the bundle of messages.
 	messages []messaging.Message
 
-	// sigIndex maps the hash of each message with a signature in the bundle to
-	// that message. It is built on first use. The first message wins.
-	sigIndex map[[32]byte]messaging.MessageWithSignature
+	// sigIndex indexes the messages with a signature by hash. It is built on
+	// first use.
+	sigIndex *bundleSigIndex
 
 	// additional is an additional bundle of messages that should be processed
 	// after this one.
