@@ -189,7 +189,7 @@ func TestValidationBurnCreditsChecksFee(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			refused, need := run(t, self, 1e9)
 			require.False(t, refused)
-			require.Greater(t, need, uint64(0))
+			require.Greater(t, need, uint64(1))
 			if self {
 				require.Greater(t, need, amount*CreditPrecision, "amount plus fee")
 			}
@@ -304,4 +304,9 @@ func TestExecutionOfUnderfundedSignatureIsUnchanged(t *testing.T) {
 	require.Equal(t, int64(1e15), tokens.Balance.Int64())
 	require.False(t, st.Status.Delivered())
 	require.Equal(t, errors.Status(0), st.Status)
+
+	// The injected signature reached execution and failed there for credits
+	sig := &messaging.SignatureMessage{Signature: env.Signatures[0], TxID: env.Transaction[0].ID()}
+	sigSt := sim.QuerySignature(sig.ID(), nil)
+	require.Equal(t, errors.InsufficientCredits, sigSt.Status, "%v", sigSt.AsError())
 }
