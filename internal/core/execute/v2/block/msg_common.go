@@ -381,14 +381,22 @@ func (b *bundle) GetSignatureAs(batch *database.Batch, hash [32]byte) (protocol.
 	if b.sigIndex == nil {
 		b.sigIndex = b.buildSigIndex()
 	}
+	scan := b.sigIndex.stop < len(b.messages)
 	if i, ok := b.sigIndex.first[hash]; ok {
-		// Not rehashed: no path changes the hash of a bundle message
+		// Lookups name signature message hashes, which cover only the
+		// signature, and nothing changes a bundle signature. A block anchor
+		// hashes its whole body, which can change when its transaction is
+		// resolved in place, so check the hit again and scan on a mismatch.
 		sig, _ := messaging.UnwrapAs[messaging.MessageWithSignature](b.messages[i])
-		return sig.GetSignature(), nil
+		if sig.Hash() == hash {
+			return sig.GetSignature(), nil
+		}
+		scan = true
 	}
-	if b.sigIndex.stop < len(b.messages) {
-		// The index stops at a message whose hash could not be computed.
-		// Scan as before so that message is evaluated exactly as it was.
+	if scan {
+		// The index stops at a message whose hash could not be computed, or
+		// a hit no longer matches. Scan as before so every message is
+		// evaluated exactly as it was.
 		for _, msg := range b.messages {
 			if sig, ok := bundleSigMatch(msg, hash); ok {
 				return sig.GetSignature(), nil
