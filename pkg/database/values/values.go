@@ -49,7 +49,9 @@ type Counted[T any] interface {
 // error, and leaves v in the state v.Get would leave it in. For a value of a
 // nested batch whose parent batches lack it, it does not build the not-found
 // error. Any error it returns is the one v.Get returned and is never a
-// not-found error.
+// not-found error. A value that allows missing (Get returns an empty value
+// instead of not-found) always exists, so Exists is not a presence check for
+// such values.
 func Exists[T any](v Value[T]) (bool, error) {
 	if u, ok := v.(*value[T]); ok {
 		return u.exists()

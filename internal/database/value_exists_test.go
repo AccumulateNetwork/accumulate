@@ -84,6 +84,8 @@ func TestExistsMatchesGet(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.False(t, getExists(b.leaf.Transaction2(missing).Main()))
+	_, err = a.leaf.Transaction2(missing).Main().Get()
+	require.ErrorIs(t, err, errors.NotFound, "Get after Exists sees the remembered miss")
 
 	// A fresh leaf sees the write either way
 	for _, x := range []*tree{&a, &b} {
