@@ -242,11 +242,21 @@ func (b *bundle) getTransaction(batch *database.Batch, hash [32]byte) (*protocol
 // GetSignatureAs loads a Signature from the database or from the message bundle.
 func (b *bundle) GetSignatureAs(batch *database.Batch, hash [32]byte) (protocol.Signature, error) {
 	// Look in the bundle
-	for _, msg := range b.messages {
-		sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
-		if ok && sig.Hash() == hash {
-			return sig.GetSignature(), nil
+	if b.sigIndex == nil {
+		b.sigIndex = map[[32]byte]messaging.MessageWithSignature{}
+		for _, msg := range b.messages {
+			sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
+			if !ok {
+				continue
+			}
+			h := sig.Hash()
+			if _, dup := b.sigIndex[h]; !dup {
+				b.sigIndex[h] = sig
+			}
 		}
+	}
+	if sig, ok := b.sigIndex[hash]; ok {
+		return sig.GetSignature(), nil
 	}
 
 	// Look in the database
