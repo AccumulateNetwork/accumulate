@@ -39,7 +39,7 @@ func New(opts ...Option) (*Simulator, error) {
 	// Process options
 	o := &simFactory{
 		network:  NewSimpleNetwork("Sim", 3, 3),
-		storeOpt: MemoryDbOpener,
+		storeOpt: defaultDbOpener(),
 		snapshot: func(string, *accumulated.NetworkInit, log.Logger) (ioutil2.SectionReader, error) {
 			return new(ioutil2.Buffer), nil
 		},
