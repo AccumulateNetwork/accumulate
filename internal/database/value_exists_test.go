@@ -59,10 +59,10 @@ func TestExistsMatchesGet(t *testing.T) {
 		return true
 	}
 
-	for _, h := range [][32]byte{missing, inRoot, inMiddle} {
+	for i, h := range [][32]byte{missing, inRoot, inMiddle} {
 		ok, err := values.Exists(a.leaf.Transaction2(h).Main())
 		require.NoError(t, err)
-		require.Equal(t, getExists(b.leaf.Transaction2(h).Main()), ok, "%x", h[:1])
+		require.Equal(t, getExists(b.leaf.Transaction2(h).Main()), ok, "case %d", i)
 
 		// Status allows missing values
 		ok, err = values.Exists(a.leaf.Transaction2(h).Status())
