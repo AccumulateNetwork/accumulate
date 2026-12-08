@@ -74,6 +74,7 @@ func (d *equivDumpDB) commit(entries map[[32]byte]memory.Entry) error {
 	var out strings.Builder
 	digest := sha256.New()
 	for _, k := range keys {
+		k := k
 		e := entries[k]
 		value := e.Value
 		if s, ok := equivDumpStatus(e.Key, value); ok {
