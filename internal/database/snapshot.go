@@ -614,6 +614,14 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 		return errors.UnknownError.WithFormat("load hashes: %w", err)
 	}
 
+	// An earlier restore's RestoredAt records are cleared before any record of
+	// this one can commit: a kill between this restore's commits would leave
+	// them standing over its replacement data.
+	err = clearRestoredCounts(db)
+	if err != nil {
+		return errors.UnknownError.WithFormat("clear the earlier restored counts: %w", err)
+	}
+
 	batch := db.Begin(true)
 
 	// Wrap this in a function so it uses the latest value of the variable
@@ -709,7 +717,7 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 	}
 
 	if opts.SkipHashCheck {
-		return nil
+		return recordRestoredCountsOf(db)
 	}
 
 	// We can't check an account's hash until its records are written
@@ -756,6 +764,14 @@ func Restore(db Beginner, file ioutil.SectionReader, opts *RestoreOptions) error
 	}
 	if rd.Header.RootHash != rh {
 		return errors.InvalidRecord.WithFormat("root hash does not match")
+	}
+	return recordRestoredCountsOf(db)
+}
+
+func recordRestoredCountsOf(db Beginner) error {
+	err := recordRestoredCounts(db)
+	if err != nil {
+		return errors.UnknownError.WithFormat("record the restored counts: %w", err)
 	}
 	return nil
 }
@@ -1035,4 +1051,109 @@ func rebuildChainIndexes(batch *Batch) error {
 		}
 		return nil
 	})
+}
+
+// recordRestoredCounts writes, for each chain, the count its head was
+// restored at (RestoredAt): the entries below it were restored without
+// Element records, and CheckRecords exempts them and only them. A local index
+// record: not in a snapshot, the BPT or the chain's hash. It is written in a
+// commit of its own, after every other commit of the restore, so that a
+// record means the restore completed: a kill before it leaves no record, and
+// the chain is checked strictly. A chain the restore left empty has any
+// earlier record cleared (0 exempts nothing), so that a record never stands
+// above the head. A restore over a store an earlier restore marked has
+// cleared those records in its first commit (clearRestoredCounts).
+func recordRestoredCounts(db Beginner) error {
+	batch := db.Begin(true)
+	defer batch.Discard()
+	err := batch.ForEachAccount(func(account *Account, _ [32]byte) error {
+		chains, err := account.Chains().Get()
+		if err != nil {
+			return errors.UnknownError.WithFormat("load chains of %v: %w", account.Url(), err)
+		}
+		for _, meta := range chains {
+			c2, err := account.ChainByName(meta.Name)
+			if err != nil {
+				return errors.UnknownError.WithFormat("resolve chain %s of %v: %w", meta.Name, account.Url(), err)
+			}
+			inner := c2.Inner()
+			head, err := inner.Head().Get()
+			if err != nil {
+				return errors.UnknownError.WithFormat("load head of %s of %v: %w", meta.Name, account.Url(), err)
+			}
+			if head.Count > 0 {
+				err = inner.RestoredAt().Put(uint64(head.Count))
+				if err != nil {
+					return errors.UnknownError.WithFormat("record the restored count of %s of %v: %w", meta.Name, account.Url(), err)
+				}
+				continue
+			}
+			at, err := inner.RestoredAt().Get()
+			switch {
+			case errors.Is(err, errors.NotFound):
+				continue
+			case err != nil:
+				return errors.UnknownError.WithFormat("load the restored count of %s of %v: %w", meta.Name, account.Url(), err)
+			case at == 0:
+				continue
+			}
+			err = inner.RestoredAt().Put(0)
+			if err != nil {
+				return errors.UnknownError.WithFormat("clear the restored count of %s of %v: %w", meta.Name, account.Url(), err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return batch.Commit()
+}
+
+// clearRestoredCounts sets every RestoredAt record above 0 to 0, in a commit
+// of its own, before a restore writes anything. An earlier restore's record
+// would otherwise survive a kill between the commits of a restore over the
+// same store and exempt entries whose hash index is of the earlier entries;
+// cleared, the chain is checked strictly until the restore's record commit
+// (recordRestoredCounts). A store with no record, an empty one at genesis
+// among them, makes no commit.
+func clearRestoredCounts(db Beginner) error {
+	batch := db.Begin(true)
+	defer batch.Discard()
+	var cleared bool
+	err := batch.ForEachAccount(func(account *Account, _ [32]byte) error {
+		chains, err := account.Chains().Get()
+		if err != nil {
+			return errors.UnknownError.WithFormat("load chains of %v: %w", account.Url(), err)
+		}
+		for _, meta := range chains {
+			c2, err := account.ChainByName(meta.Name)
+			if err != nil {
+				return errors.UnknownError.WithFormat("resolve chain %s of %v: %w", meta.Name, account.Url(), err)
+			}
+			inner := c2.Inner()
+			at, err := inner.RestoredAt().Get()
+			switch {
+			case errors.Is(err, errors.NotFound):
+				continue
+			case err != nil:
+				return errors.UnknownError.WithFormat("load the restored count of %s of %v: %w", meta.Name, account.Url(), err)
+			case at == 0:
+				continue
+			}
+			err = inner.RestoredAt().Put(0)
+			if err != nil {
+				return errors.UnknownError.WithFormat("clear the restored count of %s of %v: %w", meta.Name, account.Url(), err)
+			}
+			cleared = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !cleared {
+		return nil
+	}
+	return batch.Commit()
 }
