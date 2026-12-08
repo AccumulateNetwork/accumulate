@@ -8,20 +8,29 @@ package simulator
 
 import (
 	"bytes"
+	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/cometbft/cometbft/libs/log"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
+	accumulated "gitlab.com/accumulatenetwork/accumulate/internal/node/daemon"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/client/signing"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/keyvalue/memory"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
+	"gitlab.com/accumulatenetwork/accumulate/test/simulator/consensus"
 )
 
 // With ACC_EQUIV_DUMP=<dir>, the default memory database of each simulator
@@ -33,16 +42,43 @@ import (
 
 var equivDumpSeq atomic.Int64
 
+// With ACC_EQUIV_DUMP_VALUES=1 the dump also lists every written key and value.
+var equivDumpValues = os.Getenv("ACC_EQUIV_DUMP_VALUES") != ""
+
 func defaultDbOpener() OpenDatabaseFunc {
 	dir := os.Getenv("ACC_EQUIV_DUMP")
 	if dir == "" {
 		return MemoryDbOpener
 	}
 	sim := equivDumpSeq.Add(1)
+	equivDumpIndex(dir, sim)
 	return func(partition *protocol.PartitionInfo, node int, _ log.Logger) keyvalue.Beginner {
 		name := fmt.Sprintf("sim%05d-%s-%d.txt", sim, partition.ID, node)
 		return &equivDumpDB{db: memory.New(nil), path: filepath.Join(dir, name)}
 	}
+}
+
+// equivDumpIndex appends the simulator number and the test function that
+// built it to index.txt, so differing dump files can be traced to a test.
+func equivDumpIndex(dir string, sim int64) {
+	name := "?"
+	pc := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
+	for {
+		f, more := frames.Next()
+		if i := strings.LastIndex(f.Function, ".Test"); i >= 0 {
+			name = f.Function[i+1:]
+		}
+		if !more {
+			break
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "index.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(f, "sim%05d %s\n", sim, name)
+	_ = f.Close()
 }
 
 type equivDumpDB struct {
@@ -81,8 +117,19 @@ func (d *equivDumpDB) commit(entries map[[32]byte]memory.Entry) error {
 			fmt.Fprintf(&out, "S %v %s\n", e.Key, s)
 			value = []byte(s)
 		}
+		raw := e.Value
+		if r, ok := equivDumpBPTRoot(e.Key, value); ok {
+			value, raw = r, r
+		}
+		if equivDumpValues {
+			if e.Delete {
+				fmt.Fprintf(&out, "V %v delete\n", e.Key)
+			} else {
+				fmt.Fprintf(&out, "V %v %x\n", e.Key, raw)
+			}
+		}
 		if e.Key.Len() == 2 && e.Key.Get(0) == "BPT" && e.Key.Get(1) == "Root" {
-			fmt.Fprintf(&out, "B %x\n", e.Value)
+			fmt.Fprintf(&out, "B %x\n", value)
 		}
 		digest.Write(k[:])
 		if e.Delete {
@@ -122,6 +169,31 @@ func (d *equivDumpDB) commit(entries map[[32]byte]memory.Entry) error {
 	return w.Commit()
 }
 
+// equivDumpBPTRoot drops MaxHeight from a BPT root record (magic c0ffee, then
+// field 1 the root hash, field 2 MaxHeight). MaxHeight is the deepest the tree
+// has ever been. BPT.executePending (pkg/database/bpt/mutate.go) applies the
+// pending inserts and deletes in map order, so a block that inserts and deletes
+// keys can reach a different depth on each run with the same root hash.
+// MaxHeight is not hashed into any root.
+func equivDumpBPTRoot(key *record.Key, value []byte) ([]byte, bool) {
+	if key.Len() < 2 || key.Get(key.Len()-1) != "Root" || key.Get(key.Len()-2) != "BPT" {
+		return nil, false
+	}
+	const head = 3 + 1 + 32
+	if len(value) <= head || !bytes.HasPrefix(value, []byte{0xc0, 0xff, 0xee, 0x01}) || value[head] != 0x02 {
+		return nil, false
+	}
+	end := head + 1
+	for end < len(value) && value[end]&0x80 != 0 {
+		end++
+	}
+	if end >= len(value) {
+		return nil, false
+	}
+	out := append(append([]byte{}, value[:head]...), value[end+1:]...)
+	return out, true
+}
+
 // equivDumpStatus renders a transaction status without call sites.
 func equivDumpStatus(key *record.Key, value []byte) (string, bool) {
 	if key.Len() == 0 || key.Get(key.Len()-1) != "Status" || value == nil {
@@ -145,4 +217,125 @@ func equivDumpStatus(key *record.Key, value []byte) (string, bool) {
 		result, _ = st.Result.MarshalBinary()
 	}
 	return fmt.Sprintf("code=%v err=[%s] result=%x rest=%x", st.Code, strings.Join(errText, " <- "), result, sha256.Sum256(rest)), true
+}
+
+// Validators stamp the key signatures of block anchors and of messages served
+// by the sequencer with the wall clock (crosschain/anchoring.go signTransaction,
+// api/v3/sequencer.go). The stamp is part of the message hash, so every run
+// commits different anchor messages. With ACC_EQUIV_DUMP, equivDispatcher
+// re-signs those signatures with timestamp 1 before they leave the node, the
+// value the executor already uses for synthetic messages (block_begin.go
+// signTransaction).
+
+type equivDispatcher struct {
+	execute.Dispatcher
+	keys map[[32]byte]ed25519.PrivateKey
+}
+
+func equivWrapDispatcher(network *accumulated.NetworkInit, d execute.Dispatcher) execute.Dispatcher {
+	if os.Getenv("ACC_EQUIV_DUMP") == "" {
+		return d
+	}
+	keys := map[[32]byte]ed25519.PrivateKey{}
+	add := func(bvn *accumulated.BvnInit) {
+		if bvn == nil {
+			return
+		}
+		for _, n := range bvn.Nodes {
+			if len(n.PrivValKey) == ed25519.PrivateKeySize {
+				keys[[32]byte(n.PrivValKey[32:])] = ed25519.PrivateKey(n.PrivValKey)
+			}
+		}
+	}
+	for _, bvn := range network.Bvns {
+		add(bvn)
+	}
+	add(network.Bsn)
+	return &equivDispatcher{Dispatcher: d, keys: keys}
+}
+
+func (d *equivDispatcher) Submit(ctx context.Context, dest *url.URL, env *messaging.Envelope) error {
+	env = env.Copy()
+	for _, msg := range env.Messages {
+		switch m := msg.(type) {
+		case *messaging.BlockAnchor:
+			if m.Anchor != nil {
+				m.Signature = d.restamp(m.Signature, m.Anchor)
+			}
+		case *messaging.SyntheticMessage:
+			if m.Message != nil {
+				m.Signature = d.restamp(m.Signature, m.Message)
+			}
+		case *messaging.BadSyntheticMessage:
+			if m.Message != nil {
+				m.Signature = d.restamp(m.Signature, m.Message)
+			}
+		}
+	}
+	return d.Dispatcher.Submit(ctx, dest, env)
+}
+
+// restamp re-signs a validator ED25519 signature of signed with timestamp 1.
+// Anything else is returned unchanged.
+func (d *equivDispatcher) restamp(sig protocol.KeySignature, signed protocol.Signable) protocol.KeySignature {
+	ed, ok := sig.(*protocol.ED25519Signature)
+	if !ok || ed.Timestamp == 1 || len(ed.Memo) > 0 || len(ed.Data) > 0 || ed.Vote != 0 || len(ed.PublicKey) != ed25519.PublicKeySize {
+		return sig
+	}
+	key, ok := d.keys[[32]byte(ed.PublicKey)]
+	if !ok || !ed.Verify(nil, signed) {
+		return sig
+	}
+	h := signed.Hash()
+	out, err := new(signing.Builder).
+		SetType(protocol.SignatureTypeED25519).
+		SetPrivateKey(key).
+		SetUrl(ed.Signer).
+		SetVersion(ed.SignerVersion).
+		SetTimestamp(1).
+		Sign(h[:])
+	if err != nil {
+		return sig
+	}
+	ks, ok := out.(protocol.KeySignature)
+	if !ok {
+		return sig
+	}
+	return ks
+}
+
+// Background tasks started by a block (crosschain Conductor anchoring and
+// healing, run through BackgroundTaskLauncher) submit while the hub is still
+// delivering that block, so whether a message reaches another partition in the
+// same step or the next depends on goroutine scheduling. With ACC_EQUIV_DUMP,
+// dispatchers hold what is submitted until the step has flushed its tasks.
+
+type equivHeld struct {
+	mu   sync.Mutex
+	list []*consensus.Dispatcher
+}
+
+func (f *simFactory) getEquivHeld() *equivHeld {
+	if f.equivHeld == nil && os.Getenv("ACC_EQUIV_DUMP") != "" {
+		f.equivHeld = new(equivHeld)
+	}
+	return f.equivHeld
+}
+
+func (h *equivHeld) add(d *consensus.Dispatcher) {
+	d.Hold()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.list = append(h.list, d)
+}
+
+func (h *equivHeld) release() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, d := range h.list {
+		d.Release()
+	}
 }

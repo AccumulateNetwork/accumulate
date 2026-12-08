@@ -81,6 +81,9 @@ func (s *Simulator) Step() error {
 	// Wait for execution to complete
 	err = s.tasks.Flush()
 
+	// Let held dispatchers hand out what the block produced
+	s.equivHeld.release()
+
 	// Give any parallel processes a chance to run
 	runtime.Gosched()
 

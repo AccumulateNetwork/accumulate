@@ -30,6 +30,7 @@ type Simulator struct {
 	router        *Router
 	services      *services.Network
 	tasks         *taskQueue
+	equivHeld     *equivHeld
 	partIDs       []string
 	partitions    map[string]*Partition
 	hub           consensus.Hub
