@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/cometbft/cometbft/libs/log"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
@@ -40,28 +39,43 @@ import (
 // run over the same tests must produce identical files. Call sites are left
 // out of status errors because they name source lines.
 
-var equivDumpSeq atomic.Int64
-
 // With ACC_EQUIV_DUMP_VALUES=1 the dump also lists every written key and value.
 var equivDumpValues = os.Getenv("ACC_EQUIV_DUMP_VALUES") != ""
 
-func defaultDbOpener() OpenDatabaseFunc {
+// Dump files are named <test function>~<network name>~<n>-<partition>-<node>,
+// n counting the simulators built with that test function and network name. A
+// process-wide sequence would not do: tests that range over a map (for example
+// test/e2e/bad_synthetic_unproven_test.go) run their subtests in a different
+// order on each run.
+var equivDumpNames = struct {
+	sync.Mutex
+	seen map[string]int
+}{seen: map[string]int{}}
+
+func defaultDbOpener(networkID func() string) OpenDatabaseFunc {
 	dir := os.Getenv("ACC_EQUIV_DUMP")
 	if dir == "" {
 		return MemoryDbOpener
 	}
-	sim := equivDumpSeq.Add(1)
-	equivDumpIndex(dir, sim)
+	test := equivDumpTest()
+	var once sync.Once
+	var prefix string
 	return func(partition *protocol.PartitionInfo, node int, _ log.Logger) keyvalue.Beginner {
-		name := fmt.Sprintf("sim%05d-%s-%d.txt", sim, partition.ID, node)
+		once.Do(func() {
+			base := equivDumpSafe(test) + "~" + equivDumpSafe(networkID())
+			equivDumpNames.Lock()
+			equivDumpNames.seen[base]++
+			prefix = fmt.Sprintf("%s~%d", base, equivDumpNames.seen[base])
+			equivDumpNames.Unlock()
+		})
+		name := fmt.Sprintf("%s-%s-%d.txt", prefix, partition.ID, node)
 		return &equivDumpDB{db: memory.New(nil), path: filepath.Join(dir, name)}
 	}
 }
 
-// equivDumpIndex appends the simulator number and the test function that
-// built it to index.txt, so differing dump files can be traced to a test.
-func equivDumpIndex(dir string, sim int64) {
-	name := "?"
+// equivDumpTest returns the outermost Test function on the caller's stack.
+func equivDumpTest() string {
+	name := "none"
 	pc := make([]uintptr, 64)
 	frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
 	for {
@@ -70,15 +84,19 @@ func equivDumpIndex(dir string, sim int64) {
 			name = f.Function[i+1:]
 		}
 		if !more {
-			break
+			return name
 		}
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "index.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	_, _ = fmt.Fprintf(f, "sim%05d %s\n", sim, name)
-	_ = f.Close()
+}
+
+// equivDumpSafe keeps letters, digits and dots and replaces anything else.
+func equivDumpSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return '_'
+	}, s)
 }
 
 type equivDumpDB struct {
@@ -170,7 +188,7 @@ func (d *equivDumpDB) commit(entries map[[32]byte]memory.Entry) error {
 }
 
 // equivDumpBPTRoot drops MaxHeight from a BPT root record (magic c0ffee, then
-// field 1 the root hash, field 2 MaxHeight). MaxHeight is the deepest the tree
+// field 1 the root hash if the tree is not empty, field 2 MaxHeight). MaxHeight is the deepest the tree
 // has ever been. BPT.executePending (pkg/database/bpt/mutate.go) applies the
 // pending inserts and deletes in map order, so a block that inserts and deletes
 // keys can reach a different depth on each run with the same root hash.
@@ -179,8 +197,14 @@ func equivDumpBPTRoot(key *record.Key, value []byte) ([]byte, bool) {
 	if key.Len() < 2 || key.Get(key.Len()-1) != "Root" || key.Get(key.Len()-2) != "BPT" {
 		return nil, false
 	}
-	const head = 3 + 1 + 32
-	if len(value) <= head || !bytes.HasPrefix(value, []byte{0xc0, 0xff, 0xee, 0x01}) || value[head] != 0x02 {
+	if !bytes.HasPrefix(value, []byte{0xc0, 0xff, 0xee}) {
+		return nil, false
+	}
+	head := 3
+	if len(value) > head && value[head] == 0x01 {
+		head += 1 + 32 // an empty tree has no root hash field
+	}
+	if len(value) <= head || value[head] != 0x02 {
 		return nil, false
 	}
 	end := head + 1
