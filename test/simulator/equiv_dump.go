@@ -130,12 +130,14 @@ func (d *equivDumpDB) commit(entries map[[32]byte]memory.Entry) error {
 	for _, k := range keys {
 		k := k
 		e := entries[k]
-		value := e.Value
+		// raw is what a V line shows: the value, except that status records
+		// lose their call sites (source paths and lines) and BPT roots their
+		// MaxHeight, as in the digest
+		value, raw := e.Value, e.Value
 		if s, ok := equivDumpStatus(e.Key, value); ok {
 			fmt.Fprintf(&out, "S %v %s\n", e.Key, s)
-			value = []byte(s)
+			value, raw = []byte(s), []byte(s)
 		}
-		raw := e.Value
 		if r, ok := equivDumpBPTRoot(e.Key, value); ok {
 			value, raw = r, r
 		}
