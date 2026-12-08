@@ -60,6 +60,19 @@
     parameters: # Not indexed directly
     - name: Index
       type: uint
+  # RestoredAt is the count the chain's head had when a snapshot restored it
+  # into this store (genesis, or a node restored from a snapshot): entries
+  # below it were restored without Element records. Written after every
+  # commit the chain's restore needs, so that a record means that restore
+  # completed: in the restore's last commit (database.Restore), or after the
+  # account's mark points and hash index (the v1 snapshot visitor), never
+  # with the head when commits follow it. Node-local: an index record, so it
+  # is not in a snapshot (collect ignores indices), the BPT or the chain's
+  # hash, and no peer reads it. Absent for a chain grown from its first entry, or restored
+  # before this record existed (CheckRecords).
+  - name: RestoredAt
+    type: index
+    dataType: uint
 
 - name: ChainIndex
   type: entity

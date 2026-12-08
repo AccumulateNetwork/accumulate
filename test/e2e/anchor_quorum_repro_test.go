@@ -33,7 +33,7 @@ import (
 func TestAnchorsDeliverUnderLoadFourValidators(t *testing.T) {
 	t.Run("memory", func(t *testing.T) { anchorsDeliverUnderLoad(t, nil) })
 	t.Run("bcdb", func(t *testing.T) {
-		anchorsDeliverUnderLoad(t, simulator.WithDatabase(simulator.BcdbDbOpener(t.TempDir(), func(err error) { require.NoError(t, err) })))
+		anchorsDeliverUnderLoad(t, BcdbDatabase(t))
 	})
 }
 

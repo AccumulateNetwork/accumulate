@@ -26,14 +26,10 @@ func main() {
 		var start uint64
 		var expand bool
 		if _, err := fmt.Sscanf(a, "%s %s %d %t", &acct, &chain, &start, &expand); err != nil {
-			fmt.Fprintf(os.Stderr, "%q: want \"<account> <chain> <start> <expand>\": %v\n", a, err)
-			continue
+			fmt.Fprintf(os.Stderr, "bad argument %q: want \"<account> <chain> <start> <expand>\": %v\n", a, err)
+			os.Exit(1)
 		}
-		u, err := url.Parse(acct)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%q: %v\n", acct, err)
-			continue
-		}
+		u := url.MustParse(acct)
 		count := uint64(100)
 		t := time.Now()
 		r, err := api.Querier2{Querier: c}.QueryChainEntries(context.Background(), u, &api.ChainQuery{Name: chain, Range: &api.RangeOptions{Start: start, Count: &count, Expand: &expand}})
