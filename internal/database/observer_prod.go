@@ -89,7 +89,7 @@ func (a *observedAccount) hashPending() (hash.Hasher, error) {
 	for _, txid := range loadState(&err, false, a.Pending().Get) {
 		// V1 BPT logic for pending transactions
 		v1 := a.batch.Transaction2(txid.Hash())
-		isV1 := loadState(&err, true, v1.Main().Get) != nil
+		isV1 := probeState(&err, v1.Main()) != nil
 		if isV1 {
 			hashState(&err, &hasher, false, v1.Main().Get)
 			hashState(&err, &hasher, false, v1.Status().Get)
