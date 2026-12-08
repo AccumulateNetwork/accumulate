@@ -439,14 +439,15 @@ func TestAnExecutedBlockThatMissesNamesTheAccountItDiffersIn(t *testing.T) {
 	// Past the overlap: during it a block that leaves an account other than
 	// its record sends the node back to the block ledger, and is not located
 	// (executor spec, "The handoff is an overlap"; #4556). The watch locates
-	// a block's miss once the node executes alone.
-	for i := 0; i < 10*join.OverlapBlocks && state.Overlap().EndedAt == 0; i++ {
+	// a block's miss once the node executes alone. With the overlap turned
+	// off above it never runs, so this only waits out one still active.
+	for i := 0; i < 10*join.OverlapBlocks && state.Overlap().Active; i++ {
 		f.traffic()
 		_, diverged, err := state.Diverged(context.Background())
 		require.NoError(t, err)
 		require.False(t, diverged, "precondition: the follower diverged before its copy was changed")
 	}
-	require.NotZero(t, state.Overlap().EndedAt, "precondition: the overlap did not end")
+	require.False(t, state.Overlap().Active, "precondition: the overlap did not end")
 
 	// carol's balance, on the follower only.
 	db := f.p.NodeDatabase(provenJoiner)
