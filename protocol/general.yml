@@ -377,3 +377,75 @@ AnnotatedReceipt:
       marshal-as: reference
       pointer: true
       optional: true
+
+FactomTokenTransaction:
+  description: is a Factom factoid transaction from the chain genesis converted (#4664), with its proof against each Factom directory block that holds it; it is not account state, and no account hash or BPT covers it. See VerifyFactomTokenTransaction
+  fields:
+    - name: TxID
+      description: is the Factom transaction ID, the hash of the transaction without its signatures
+      type: hash
+    - name: Transaction
+      description: is the transaction as Factom serialized it, signatures included
+      type: bytes
+    - name: Inclusions
+      description: are the factoid blocks that hold the transaction, in Factom order. Factom's chain holds a few transactions in more than one block
+      type: FactomBlockInclusion
+      marshal-as: reference
+      pointer: true
+      repeatable: true
+    - name: Timestamp
+      description: is the transaction's own timestamp, in milliseconds since the Unix epoch; derived from Transaction
+      type: uint
+    - name: Inputs
+      description: are the transaction's inputs; derived from Transaction
+      type: FactomTokenAmount
+      marshal-as: reference
+      pointer: true
+      repeatable: true
+    - name: Outputs
+      description: are the transaction's factoid outputs; derived from Transaction
+      type: FactomTokenAmount
+      marshal-as: reference
+      pointer: true
+      repeatable: true
+    - name: CreditOutputs
+      description: are the transaction's entry-credit purchases; derived from Transaction. Entry-credit addresses were not converted, so these are indexed under no account
+      type: FactomTokenAmount
+      marshal-as: reference
+      pointer: true
+      repeatable: true
+
+FactomBlockInclusion:
+  description: proves a factoid transaction is in a factoid block, and that block in a directory block. The proof runs sha256(transaction) through FactoidReceipt to the factoid block's body Merkle root, which FactoidBlockHeader carries; the factoid block's KeyMR, sha256(sha256(header) || body root), gives DirectoryReceipt's leaf, sha256(factoid chain ID || KeyMR), whose anchor is the body Merkle root DirectoryBlockHeader carries; the directory block's KeyMR is sha256(sha256(header) || body root). The genesis-imported Factom entries name the same directory block KeyMRs in their metadata
+  fields:
+    - name: DirectoryBlockHeight
+      type: uint
+    - name: DirectoryBlockKeyMR
+      type: hash
+    - name: FactoidReceipt
+      type: merkle.Receipt
+      marshal-as: reference
+      pointer: true
+    - name: FactoidBlockHeader
+      type: bytes
+    - name: DirectoryReceipt
+      type: merkle.Receipt
+      marshal-as: reference
+      pointer: true
+    - name: DirectoryBlockHeader
+      type: bytes
+
+FactomTokenAmount:
+  description: is one input or output of a Factom factoid transaction
+  fields:
+    - name: Address
+      description: is the Factom address, FA... or EC...
+      type: string
+    - name: Account
+      description: is the lite token account genesis converted the address to; absent for an entry-credit address
+      type: url
+      pointer: true
+      optional: true
+    - name: Amount
+      description: is the amount in factoshis; genesis credited 5 ACME per FCT
+      type: uint

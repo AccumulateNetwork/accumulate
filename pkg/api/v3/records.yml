@@ -284,6 +284,25 @@ IndexEntryRecord:
       marshal-as: reference
       pointer: true
 
+FactomTokenRecord:
+  union: { type: record }
+  description: is a Factom factoid transaction with its proof against Factom's directory blocks; it is not account state (#4664)
+  fields:
+    - name: Account
+      description: is the lite token account whose index holds the transaction; absent for a lookup by transaction ID
+      type: url
+      pointer: true
+      optional: true
+    - name: Index
+      description: is the transaction's position in the account's index; absent for a lookup by transaction ID
+      type: uint
+      pointer: true
+      optional: true
+    - name: Value
+      type: protocol.FactomTokenTransaction
+      marshal-as: reference
+      pointer: true
+
 BptPageRecord:
   union: { type: record }
   description: is one page of a BPT enumeration; the entries are in BPT key order and BptRoot is the root they are consistent with

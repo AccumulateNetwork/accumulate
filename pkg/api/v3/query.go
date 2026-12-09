@@ -60,6 +60,31 @@ func (q *DataQuery) IsValid() error {
 	return nil
 }
 
+func (q *FactomTokenQuery) IsValid() error {
+	err := q.baseIsValid()
+	if err != nil {
+		return err
+	}
+
+	n := 0
+	if q.Index != nil {
+		n++
+	}
+	if q.TxID != nil {
+		n++
+		if len(q.TxID) != 32 {
+			return errors.BadRequest.WithFormat("a Factom transaction ID is 32 bytes, not %d", len(q.TxID))
+		}
+	}
+	if q.Range != nil {
+		n++
+	}
+	if n > 1 {
+		return errors.BadRequest.WithFormat("index, transaction ID and range are mutually exclusive")
+	}
+	return nil
+}
+
 func (q *BlockQuery) IsValid() error {
 	err := q.baseIsValid()
 	if err != nil {

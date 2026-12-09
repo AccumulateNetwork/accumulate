@@ -67,6 +67,8 @@ import (
 //	SystemData(P).SyntheticIndexIndex(B)   Account(U).Data.Transaction(H)
 //	Summary(H).Main (BSN)             Events, Log blocks
 //	Account(U).BlockLedger(I)
+//	FactomTransaction(H).Main
+//	Account(U).FactomTokens(I)
 //
 // Anything not named here is treated as mutable, which is the direction
 // that fails quietly rather than loudly.
@@ -116,10 +118,10 @@ func isWriteOnce(k *record.Key) bool {
 		return false
 
 	case "Main":
-		// A message, a transaction and a block summary (BSN) are named
-		// by the hash of their own content; an account is named by its
-		// URL and its main state is what changes.
-		return trailing == 0 && (prev == "Message" || prev == "Transaction" || prev == "Summary")
+		// A message, a transaction, a block summary (BSN) and a Factom
+		// token transaction are named by the hash of their own content; an
+		// account is named by its URL and its main state is what changes.
+		return trailing == 0 && (prev == "Message" || prev == "Transaction" || prev == "Summary" || prev == "FactomTransaction")
 
 	case "Url":
 		// An account's URL is written once and never changes -- and it
@@ -155,6 +157,12 @@ func isWriteOnce(k *record.Key) bool {
 		// account by a second transaction, which rewrites H with that
 		// transaction's hash (#4174).
 		return trailing == 1 && prev == "Data"
+
+	case "FactomTokens":
+		// Account(U).FactomTokens(I): the I'th Factom token transaction of
+		// the account, written once by conversion (#4664); FactomTokens
+		// alone is the count.
+		return trailing == 1 && prev == "Account"
 
 	case "SyntheticIndexIndex":
 		// Which synthetic index chain entry covers a given block.

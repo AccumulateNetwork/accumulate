@@ -96,6 +96,32 @@ func (s Querier) Register(r *httprouter.Router) error {
 		})
 	})
 
+	/// ***** Factom token transactions (#4664) ***** ///
+
+	r.GET("/query/:id/factom", func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		var err error
+		id := parseUrl.fromRoute(p).try(&err, "id")
+		s.tryCall(&err, w, r, id, &api.FactomTokenQuery{
+			Range: tryParseRangeFromQuery(&err, r, "", true),
+		})
+	})
+
+	r.GET("/query/:id/factom/index/:index", func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		var err error
+		id := parseUrl.fromRoute(p).try(&err, "id")
+		s.tryCall(&err, w, r, id, &api.FactomTokenQuery{
+			Index: ptr(parseUint).fromRoute(p).try(&err, "index"),
+		})
+	})
+
+	r.GET("/query/:id/factom/tx/:txid", func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		var err error
+		id := parseUrl.fromRoute(p).try(&err, "id")
+		s.tryCall(&err, w, r, id, &api.FactomTokenQuery{
+			TxID: parseBytes.fromRoute(p).try(&err, "txid"),
+		})
+	})
+
 	/// ***** Directory ***** ///
 
 	r.GET("/query/:id/directory", func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {

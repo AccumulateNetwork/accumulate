@@ -62,6 +62,9 @@ const QueryTypeChangedAccountStates QueryType = 8
 // QueryTypeAccountStates the sync state of named accounts, for a node pulling the state (executor.md, "Sync", §3).
 const QueryTypeAccountStates QueryType = 9
 
+// QueryTypeFactomToken the Factom factoid transactions of a lite token account genesis converted from a Factom address, with their proofs against Factom's directory blocks (#4664).
+const QueryTypeFactomToken QueryType = 10
+
 // QueryTypeAnchorSearch .
 const QueryTypeAnchorSearch QueryType = 16
 
@@ -97,6 +100,9 @@ const RecordTypeBptBlock RecordType = 6
 
 // RecordTypeAccountStates one page of account sync states, read from one view of a store.
 const RecordTypeAccountStates RecordType = 7
+
+// RecordTypeFactomToken a Factom factoid transaction with its proof against Factom's directory blocks (#4664).
+const RecordTypeFactomToken RecordType = 8
 
 // RecordTypeMessage .
 const RecordTypeMessage RecordType = 16
@@ -287,7 +293,7 @@ func (v QueryType) GetEnumValue() uint64 { return uint64(v) }
 func (v *QueryType) SetEnumValue(id uint64) bool {
 	u := QueryType(id)
 	switch u {
-	case QueryTypeDefault, QueryTypeChain, QueryTypeData, QueryTypeDirectory, QueryTypePending, QueryTypeBlock, QueryTypeBptPage, QueryTypeBptBlock, QueryTypeChangedAccountStates, QueryTypeAccountStates, QueryTypeAnchorSearch, QueryTypePublicKeySearch, QueryTypePublicKeyHashSearch, QueryTypeDelegateSearch, QueryTypeMessageHashSearch:
+	case QueryTypeDefault, QueryTypeChain, QueryTypeData, QueryTypeDirectory, QueryTypePending, QueryTypeBlock, QueryTypeBptPage, QueryTypeBptBlock, QueryTypeChangedAccountStates, QueryTypeAccountStates, QueryTypeFactomToken, QueryTypeAnchorSearch, QueryTypePublicKeySearch, QueryTypePublicKeyHashSearch, QueryTypeDelegateSearch, QueryTypeMessageHashSearch:
 		*v = u
 		return true
 	}
@@ -317,6 +323,8 @@ func (v QueryType) String() string {
 		return "changedAccountStates"
 	case QueryTypeAccountStates:
 		return "accountStates"
+	case QueryTypeFactomToken:
+		return "factomToken"
 	case QueryTypeAnchorSearch:
 		return "anchorSearch"
 	case QueryTypePublicKeySearch:
@@ -354,6 +362,8 @@ func QueryTypeByName(name string) (QueryType, bool) {
 		return QueryTypeChangedAccountStates, true
 	case "accountstates":
 		return QueryTypeAccountStates, true
+	case "factomtoken":
+		return QueryTypeFactomToken, true
 	case "anchorsearch":
 		return QueryTypeAnchorSearch, true
 	case "publickeysearch":
@@ -396,7 +406,7 @@ func (v RecordType) GetEnumValue() uint64 { return uint64(v) }
 func (v *RecordType) SetEnumValue(id uint64) bool {
 	u := RecordType(id)
 	switch u {
-	case RecordTypeAccount, RecordTypeChain, RecordTypeChainEntry, RecordTypeKey, RecordTypeBptPage, RecordTypeBptBlock, RecordTypeAccountStates, RecordTypeMessage, RecordTypeSignatureSet, RecordTypeMinorBlock, RecordTypeMajorBlock, RecordTypeRange, RecordTypeUrl, RecordTypeTxID, RecordTypeIndexEntry, RecordTypeError:
+	case RecordTypeAccount, RecordTypeChain, RecordTypeChainEntry, RecordTypeKey, RecordTypeBptPage, RecordTypeBptBlock, RecordTypeAccountStates, RecordTypeFactomToken, RecordTypeMessage, RecordTypeSignatureSet, RecordTypeMinorBlock, RecordTypeMajorBlock, RecordTypeRange, RecordTypeUrl, RecordTypeTxID, RecordTypeIndexEntry, RecordTypeError:
 		*v = u
 		return true
 	}
@@ -420,6 +430,8 @@ func (v RecordType) String() string {
 		return "bptBlock"
 	case RecordTypeAccountStates:
 		return "accountStates"
+	case RecordTypeFactomToken:
+		return "factomToken"
 	case RecordTypeMessage:
 		return "message"
 	case RecordTypeSignatureSet:
@@ -459,6 +471,8 @@ func RecordTypeByName(name string) (RecordType, bool) {
 		return RecordTypeBptBlock, true
 	case "accountstates":
 		return RecordTypeAccountStates, true
+	case "factomtoken":
+		return RecordTypeFactomToken, true
 	case "message":
 		return RecordTypeMessage, true
 	case "signatureset":

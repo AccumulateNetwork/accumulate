@@ -383,6 +383,14 @@
         - name: EntryHash
           type: hash
         dataType: hash
+    - name: FactomTokens
+      # The Factom factoid transactions that paid this lite token account or
+      # spent from the Factom address genesis converted to it, in Factom
+      # order, by Factom transaction ID (FactomTransaction). An index: not
+      # part of the account's hash (#4664).
+      type: index
+      collection: counted
+      dataType: hash
 
   - name: Message
     type: entity
@@ -410,6 +418,20 @@
       dataType: url
       pointer: true
       collection: set
+
+  - name: FactomTransaction
+    # A Factom factoid transaction from the chain genesis converted, with
+    # its proof against Factom's directory blocks, by Factom transaction ID
+    # (#4664). Not account state.
+    type: entity
+    parameters: # Not indexed
+    - name: TxID
+      type: hash
+    attributes:
+    - name: Main
+      type: state
+      dataType: protocol.FactomTokenTransaction
+      pointer: true
 
   - name: Transaction
     type: entity

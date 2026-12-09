@@ -430,6 +430,18 @@ type ExpireOptions struct {
 	extraData []byte
 }
 
+// FactomBlockInclusion proves a factoid transaction is in a factoid block, and that block in a directory block. The proof runs sha256(transaction) through FactoidReceipt to the factoid block's body Merkle root, which FactoidBlockHeader carries; the factoid block's KeyMR, sha256(sha256(header) || body root), gives DirectoryReceipt's leaf, sha256(factoid chain ID || KeyMR), whose anchor is the body Merkle root DirectoryBlockHeader carries; the directory block's KeyMR is sha256(sha256(header) || body root). The genesis-imported Factom entries name the same directory block KeyMRs in their metadata.
+type FactomBlockInclusion struct {
+	fieldsSet            []bool
+	DirectoryBlockHeight uint64          `json:"directoryBlockHeight,omitempty" form:"directoryBlockHeight" query:"directoryBlockHeight" validate:"required"`
+	DirectoryBlockKeyMR  [32]byte        `json:"directoryBlockKeyMR,omitempty" form:"directoryBlockKeyMR" query:"directoryBlockKeyMR" validate:"required"`
+	FactoidReceipt       *merkle.Receipt `json:"factoidReceipt,omitempty" form:"factoidReceipt" query:"factoidReceipt" validate:"required"`
+	FactoidBlockHeader   []byte          `json:"factoidBlockHeader,omitempty" form:"factoidBlockHeader" query:"factoidBlockHeader" validate:"required"`
+	DirectoryReceipt     *merkle.Receipt `json:"directoryReceipt,omitempty" form:"directoryReceipt" query:"directoryReceipt" validate:"required"`
+	DirectoryBlockHeader []byte          `json:"directoryBlockHeader,omitempty" form:"directoryBlockHeader" query:"directoryBlockHeader" validate:"required"`
+	extraData            []byte
+}
+
 type FactomDataEntry struct {
 	AccountId [32]byte `json:"accountId,omitempty" form:"accountId" query:"accountId" validate:"required"`
 	Data      []byte   `json:"data,omitempty" form:"data" query:"data" validate:"required"`
@@ -440,6 +452,38 @@ type FactomDataEntryWrapper struct {
 	fieldsSet []bool
 	FactomDataEntry
 	extraData []byte
+}
+
+// FactomTokenAmount is one input or output of a Factom factoid transaction.
+type FactomTokenAmount struct {
+	fieldsSet []bool
+	// Address is the Factom address, FA... or EC....
+	Address string `json:"address,omitempty" form:"address" query:"address" validate:"required"`
+	// Account is the lite token account genesis converted the address to; absent for an entry-credit address.
+	Account *url.URL `json:"account,omitempty" form:"account" query:"account"`
+	// Amount is the amount in factoshis; genesis credited 5 ACME per FCT.
+	Amount    uint64 `json:"amount,omitempty" form:"amount" query:"amount" validate:"required"`
+	extraData []byte
+}
+
+// FactomTokenTransaction is a Factom factoid transaction from the chain genesis converted (#4664), with its proof against each Factom directory block that holds it; it is not account state, and no account hash or BPT covers it. See VerifyFactomTokenTransaction.
+type FactomTokenTransaction struct {
+	fieldsSet []bool
+	// TxID is the Factom transaction ID, the hash of the transaction without its signatures.
+	TxID [32]byte `json:"txID,omitempty" form:"txID" query:"txID" validate:"required"`
+	// Transaction is the transaction as Factom serialized it, signatures included.
+	Transaction []byte `json:"transaction,omitempty" form:"transaction" query:"transaction" validate:"required"`
+	// Inclusions are the factoid blocks that hold the transaction, in Factom order. Factom's chain holds a few transactions in more than one block.
+	Inclusions []*FactomBlockInclusion `json:"inclusions,omitempty" form:"inclusions" query:"inclusions" validate:"required"`
+	// Timestamp is the transaction's own timestamp, in milliseconds since the Unix epoch; derived from Transaction.
+	Timestamp uint64 `json:"timestamp,omitempty" form:"timestamp" query:"timestamp" validate:"required"`
+	// Inputs are the transaction's inputs; derived from Transaction.
+	Inputs []*FactomTokenAmount `json:"inputs,omitempty" form:"inputs" query:"inputs" validate:"required"`
+	// Outputs are the transaction's factoid outputs; derived from Transaction.
+	Outputs []*FactomTokenAmount `json:"outputs,omitempty" form:"outputs" query:"outputs" validate:"required"`
+	// CreditOutputs are the transaction's entry-credit purchases; derived from Transaction. Entry-credit addresses were not converted, so these are indexed under no account.
+	CreditOutputs []*FactomTokenAmount `json:"creditOutputs,omitempty" form:"creditOutputs" query:"creditOutputs" validate:"required"`
+	extraData     []byte
 }
 
 type FeeSchedule struct {
@@ -2296,6 +2340,29 @@ func (v *ExpireOptions) Copy() *ExpireOptions {
 
 func (v *ExpireOptions) CopyAsInterface() interface{} { return v.Copy() }
 
+func (v *FactomBlockInclusion) Copy() *FactomBlockInclusion {
+	u := new(FactomBlockInclusion)
+
+	u.DirectoryBlockHeight = v.DirectoryBlockHeight
+	u.DirectoryBlockKeyMR = v.DirectoryBlockKeyMR
+	if v.FactoidReceipt != nil {
+		u.FactoidReceipt = (v.FactoidReceipt).Copy()
+	}
+	u.FactoidBlockHeader = encoding.BytesCopy(v.FactoidBlockHeader)
+	if v.DirectoryReceipt != nil {
+		u.DirectoryReceipt = (v.DirectoryReceipt).Copy()
+	}
+	u.DirectoryBlockHeader = encoding.BytesCopy(v.DirectoryBlockHeader)
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *FactomBlockInclusion) CopyAsInterface() interface{} { return v.Copy() }
+
 func (v *FactomDataEntry) Copy() *FactomDataEntry {
 	u := new(FactomDataEntry)
 
@@ -2325,6 +2392,68 @@ func (v *FactomDataEntryWrapper) Copy() *FactomDataEntryWrapper {
 }
 
 func (v *FactomDataEntryWrapper) CopyAsInterface() interface{} { return v.Copy() }
+
+func (v *FactomTokenAmount) Copy() *FactomTokenAmount {
+	u := new(FactomTokenAmount)
+
+	u.Address = v.Address
+	if v.Account != nil {
+		u.Account = v.Account
+	}
+	u.Amount = v.Amount
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *FactomTokenAmount) CopyAsInterface() interface{} { return v.Copy() }
+
+func (v *FactomTokenTransaction) Copy() *FactomTokenTransaction {
+	u := new(FactomTokenTransaction)
+
+	u.TxID = v.TxID
+	u.Transaction = encoding.BytesCopy(v.Transaction)
+	u.Inclusions = make([]*FactomBlockInclusion, len(v.Inclusions))
+	for i, v := range v.Inclusions {
+		v := v
+		if v != nil {
+			u.Inclusions[i] = (v).Copy()
+		}
+	}
+	u.Timestamp = v.Timestamp
+	u.Inputs = make([]*FactomTokenAmount, len(v.Inputs))
+	for i, v := range v.Inputs {
+		v := v
+		if v != nil {
+			u.Inputs[i] = (v).Copy()
+		}
+	}
+	u.Outputs = make([]*FactomTokenAmount, len(v.Outputs))
+	for i, v := range v.Outputs {
+		v := v
+		if v != nil {
+			u.Outputs[i] = (v).Copy()
+		}
+	}
+	u.CreditOutputs = make([]*FactomTokenAmount, len(v.CreditOutputs))
+	for i, v := range v.CreditOutputs {
+		v := v
+		if v != nil {
+			u.CreditOutputs[i] = (v).Copy()
+		}
+	}
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *FactomTokenTransaction) CopyAsInterface() interface{} { return v.Copy() }
 
 func (v *FeeSchedule) Copy() *FeeSchedule {
 	u := new(FeeSchedule)
@@ -4887,6 +5016,39 @@ func (v *ExpireOptions) Equal(u *ExpireOptions) bool {
 	return true
 }
 
+func (v *FactomBlockInclusion) Equal(u *FactomBlockInclusion) bool {
+	if !(v.DirectoryBlockHeight == u.DirectoryBlockHeight) {
+		return false
+	}
+	if !(v.DirectoryBlockKeyMR == u.DirectoryBlockKeyMR) {
+		return false
+	}
+	switch {
+	case v.FactoidReceipt == u.FactoidReceipt:
+		// equal
+	case v.FactoidReceipt == nil || u.FactoidReceipt == nil:
+		return false
+	case !((v.FactoidReceipt).Equal(u.FactoidReceipt)):
+		return false
+	}
+	if !(bytes.Equal(v.FactoidBlockHeader, u.FactoidBlockHeader)) {
+		return false
+	}
+	switch {
+	case v.DirectoryReceipt == u.DirectoryReceipt:
+		// equal
+	case v.DirectoryReceipt == nil || u.DirectoryReceipt == nil:
+		return false
+	case !((v.DirectoryReceipt).Equal(u.DirectoryReceipt)):
+		return false
+	}
+	if !(bytes.Equal(v.DirectoryBlockHeader, u.DirectoryBlockHeader)) {
+		return false
+	}
+
+	return true
+}
+
 func (v *FactomDataEntry) Equal(u *FactomDataEntry) bool {
 	if !(v.AccountId == u.AccountId) {
 		return false
@@ -4909,6 +5071,71 @@ func (v *FactomDataEntry) Equal(u *FactomDataEntry) bool {
 func (v *FactomDataEntryWrapper) Equal(u *FactomDataEntryWrapper) bool {
 	if !v.FactomDataEntry.Equal(&u.FactomDataEntry) {
 		return false
+	}
+
+	return true
+}
+
+func (v *FactomTokenAmount) Equal(u *FactomTokenAmount) bool {
+	if !(v.Address == u.Address) {
+		return false
+	}
+	switch {
+	case v.Account == u.Account:
+		// equal
+	case v.Account == nil || u.Account == nil:
+		return false
+	case !((v.Account).Equal(u.Account)):
+		return false
+	}
+	if !(v.Amount == u.Amount) {
+		return false
+	}
+
+	return true
+}
+
+func (v *FactomTokenTransaction) Equal(u *FactomTokenTransaction) bool {
+	if !(v.TxID == u.TxID) {
+		return false
+	}
+	if !(bytes.Equal(v.Transaction, u.Transaction)) {
+		return false
+	}
+	if len(v.Inclusions) != len(u.Inclusions) {
+		return false
+	}
+	for i := range v.Inclusions {
+		if !((v.Inclusions[i]).Equal(u.Inclusions[i])) {
+			return false
+		}
+	}
+	if !(v.Timestamp == u.Timestamp) {
+		return false
+	}
+	if len(v.Inputs) != len(u.Inputs) {
+		return false
+	}
+	for i := range v.Inputs {
+		if !((v.Inputs[i]).Equal(u.Inputs[i])) {
+			return false
+		}
+	}
+	if len(v.Outputs) != len(u.Outputs) {
+		return false
+	}
+	for i := range v.Outputs {
+		if !((v.Outputs[i]).Equal(u.Outputs[i])) {
+			return false
+		}
+	}
+	if len(v.CreditOutputs) != len(u.CreditOutputs) {
+		return false
+	}
+	for i := range v.CreditOutputs {
+		if !((v.CreditOutputs[i]).Equal(u.CreditOutputs[i])) {
+			return false
+		}
 	}
 
 	return true
@@ -9649,6 +9876,100 @@ func (v *ExpireOptions) IsValid() error {
 	}
 }
 
+var fieldNames_FactomBlockInclusion = []string{
+	1: "DirectoryBlockHeight",
+	2: "DirectoryBlockKeyMR",
+	3: "FactoidReceipt",
+	4: "FactoidBlockHeader",
+	5: "DirectoryReceipt",
+	6: "DirectoryBlockHeader",
+}
+
+func (v *FactomBlockInclusion) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.DirectoryBlockHeight == 0) {
+		writer.WriteUint(1, v.DirectoryBlockHeight)
+	}
+	if !(v.DirectoryBlockKeyMR == ([32]byte{})) {
+		writer.WriteHash(2, &v.DirectoryBlockKeyMR)
+	}
+	if !(v.FactoidReceipt == nil) {
+		writer.WriteValue(3, v.FactoidReceipt.MarshalBinary)
+	}
+	if !(len(v.FactoidBlockHeader) == 0) {
+		writer.WriteBytes(4, v.FactoidBlockHeader)
+	}
+	if !(v.DirectoryReceipt == nil) {
+		writer.WriteValue(5, v.DirectoryReceipt.MarshalBinary)
+	}
+	if !(len(v.DirectoryBlockHeader) == 0) {
+		writer.WriteBytes(6, v.DirectoryBlockHeader)
+	}
+
+	_, _, err := writer.Reset(fieldNames_FactomBlockInclusion)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *FactomBlockInclusion) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field DirectoryBlockHeight is missing")
+	} else if v.DirectoryBlockHeight == 0 {
+		errs = append(errs, "field DirectoryBlockHeight is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field DirectoryBlockKeyMR is missing")
+	} else if v.DirectoryBlockKeyMR == ([32]byte{}) {
+		errs = append(errs, "field DirectoryBlockKeyMR is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field FactoidReceipt is missing")
+	} else if v.FactoidReceipt == nil {
+		errs = append(errs, "field FactoidReceipt is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field FactoidBlockHeader is missing")
+	} else if len(v.FactoidBlockHeader) == 0 {
+		errs = append(errs, "field FactoidBlockHeader is not set")
+	}
+	if len(v.fieldsSet) > 4 && !v.fieldsSet[4] {
+		errs = append(errs, "field DirectoryReceipt is missing")
+	} else if v.DirectoryReceipt == nil {
+		errs = append(errs, "field DirectoryReceipt is not set")
+	}
+	if len(v.fieldsSet) > 5 && !v.fieldsSet[5] {
+		errs = append(errs, "field DirectoryBlockHeader is missing")
+	} else if len(v.DirectoryBlockHeader) == 0 {
+		errs = append(errs, "field DirectoryBlockHeader is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
 var fieldNames_FactomDataEntryWrapper = []string{
 	1: "Type",
 	2: "FactomDataEntry",
@@ -9687,6 +10008,179 @@ func (v *FactomDataEntryWrapper) IsValid() error {
 	}
 	if err := v.FactomDataEntry.IsValid(); err != nil {
 		errs = append(errs, err.Error())
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
+var fieldNames_FactomTokenAmount = []string{
+	1: "Address",
+	2: "Account",
+	3: "Amount",
+}
+
+func (v *FactomTokenAmount) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(len(v.Address) == 0) {
+		writer.WriteString(1, v.Address)
+	}
+	if !(v.Account == nil) {
+		writer.WriteUrl(2, v.Account)
+	}
+	if !(v.Amount == 0) {
+		writer.WriteUint(3, v.Amount)
+	}
+
+	_, _, err := writer.Reset(fieldNames_FactomTokenAmount)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *FactomTokenAmount) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field Address is missing")
+	} else if len(v.Address) == 0 {
+		errs = append(errs, "field Address is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field Amount is missing")
+	} else if v.Amount == 0 {
+		errs = append(errs, "field Amount is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
+var fieldNames_FactomTokenTransaction = []string{
+	1: "TxID",
+	2: "Transaction",
+	3: "Inclusions",
+	4: "Timestamp",
+	5: "Inputs",
+	6: "Outputs",
+	7: "CreditOutputs",
+}
+
+func (v *FactomTokenTransaction) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.TxID == ([32]byte{})) {
+		writer.WriteHash(1, &v.TxID)
+	}
+	if !(len(v.Transaction) == 0) {
+		writer.WriteBytes(2, v.Transaction)
+	}
+	if !(len(v.Inclusions) == 0) {
+		for _, v := range v.Inclusions {
+			writer.WriteValue(3, v.MarshalBinary)
+		}
+	}
+	if !(v.Timestamp == 0) {
+		writer.WriteUint(4, v.Timestamp)
+	}
+	if !(len(v.Inputs) == 0) {
+		for _, v := range v.Inputs {
+			writer.WriteValue(5, v.MarshalBinary)
+		}
+	}
+	if !(len(v.Outputs) == 0) {
+		for _, v := range v.Outputs {
+			writer.WriteValue(6, v.MarshalBinary)
+		}
+	}
+	if !(len(v.CreditOutputs) == 0) {
+		for _, v := range v.CreditOutputs {
+			writer.WriteValue(7, v.MarshalBinary)
+		}
+	}
+
+	_, _, err := writer.Reset(fieldNames_FactomTokenTransaction)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *FactomTokenTransaction) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field TxID is missing")
+	} else if v.TxID == ([32]byte{}) {
+		errs = append(errs, "field TxID is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field Transaction is missing")
+	} else if len(v.Transaction) == 0 {
+		errs = append(errs, "field Transaction is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field Inclusions is missing")
+	} else if len(v.Inclusions) == 0 {
+		errs = append(errs, "field Inclusions is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field Timestamp is missing")
+	} else if v.Timestamp == 0 {
+		errs = append(errs, "field Timestamp is not set")
+	}
+	if len(v.fieldsSet) > 4 && !v.fieldsSet[4] {
+		errs = append(errs, "field Inputs is missing")
+	} else if len(v.Inputs) == 0 {
+		errs = append(errs, "field Inputs is not set")
+	}
+	if len(v.fieldsSet) > 5 && !v.fieldsSet[5] {
+		errs = append(errs, "field Outputs is missing")
+	} else if len(v.Outputs) == 0 {
+		errs = append(errs, "field Outputs is not set")
+	}
+	if len(v.fieldsSet) > 6 && !v.fieldsSet[6] {
+		errs = append(errs, "field CreditOutputs is missing")
+	} else if len(v.CreditOutputs) == 0 {
+		errs = append(errs, "field CreditOutputs is not set")
 	}
 
 	switch len(errs) {
@@ -17154,6 +17648,44 @@ func (v *ExpireOptions) UnmarshalBinaryFrom(rd io.Reader) error {
 	return nil
 }
 
+func (v *FactomBlockInclusion) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *FactomBlockInclusion) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadUint(1); ok {
+		v.DirectoryBlockHeight = x
+	}
+	if x, ok := reader.ReadHash(2); ok {
+		v.DirectoryBlockKeyMR = *x
+	}
+	if x := new(merkle.Receipt); reader.ReadValue(3, x.UnmarshalBinaryFrom) {
+		v.FactoidReceipt = x
+	}
+	if x, ok := reader.ReadBytes(4); ok {
+		v.FactoidBlockHeader = x
+	}
+	if x := new(merkle.Receipt); reader.ReadValue(5, x.UnmarshalBinaryFrom) {
+		v.DirectoryReceipt = x
+	}
+	if x, ok := reader.ReadBytes(6); ok {
+		v.DirectoryBlockHeader = x
+	}
+
+	seen, err := reader.Reset(fieldNames_FactomBlockInclusion)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *FactomDataEntryWrapper) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -17176,6 +17708,92 @@ func (v *FactomDataEntryWrapper) UnmarshalFieldsFrom(reader *encoding.Reader) er
 	reader.ReadValue(2, v.FactomDataEntry.UnmarshalBinaryFrom)
 
 	seen, err := reader.Reset(fieldNames_FactomDataEntryWrapper)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
+func (v *FactomTokenAmount) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *FactomTokenAmount) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadString(1); ok {
+		v.Address = x
+	}
+	if x, ok := reader.ReadUrl(2); ok {
+		v.Account = x
+	}
+	if x, ok := reader.ReadUint(3); ok {
+		v.Amount = x
+	}
+
+	seen, err := reader.Reset(fieldNames_FactomTokenAmount)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
+func (v *FactomTokenTransaction) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *FactomTokenTransaction) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadHash(1); ok {
+		v.TxID = *x
+	}
+	if x, ok := reader.ReadBytes(2); ok {
+		v.Transaction = x
+	}
+	for {
+		if x := new(FactomBlockInclusion); reader.ReadValue(3, x.UnmarshalBinaryFrom) {
+			v.Inclusions = append(v.Inclusions, x)
+		} else {
+			break
+		}
+	}
+	if x, ok := reader.ReadUint(4); ok {
+		v.Timestamp = x
+	}
+	for {
+		if x := new(FactomTokenAmount); reader.ReadValue(5, x.UnmarshalBinaryFrom) {
+			v.Inputs = append(v.Inputs, x)
+		} else {
+			break
+		}
+	}
+	for {
+		if x := new(FactomTokenAmount); reader.ReadValue(6, x.UnmarshalBinaryFrom) {
+			v.Outputs = append(v.Outputs, x)
+		} else {
+			break
+		}
+	}
+	for {
+		if x := new(FactomTokenAmount); reader.ReadValue(7, x.UnmarshalBinaryFrom) {
+			v.CreditOutputs = append(v.CreditOutputs, x)
+		} else {
+			break
+		}
+	}
+
+	seen, err := reader.Reset(fieldNames_FactomTokenTransaction)
 	if err != nil {
 		return encoding.Error{E: err}
 	}
@@ -20714,6 +21332,15 @@ func init() {
 	}, "ExpireOptions", "expireOptions")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("directoryBlockHeight", "uint64"),
+		encoding.NewTypeField("directoryBlockKeyMR", "bytes32"),
+		encoding.NewTypeField("factoidReceipt", "merkle.Receipt"),
+		encoding.NewTypeField("factoidBlockHeader", "bytes"),
+		encoding.NewTypeField("directoryReceipt", "merkle.Receipt"),
+		encoding.NewTypeField("directoryBlockHeader", "bytes"),
+	}, "FactomBlockInclusion", "factomBlockInclusion")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("accountId", "bytes32"),
 		encoding.NewTypeField("data", "bytes"),
 		encoding.NewTypeField("extIds", "bytes[]"),
@@ -20725,6 +21352,22 @@ func init() {
 		encoding.NewTypeField("data", "bytes"),
 		encoding.NewTypeField("extIds", "bytes[]"),
 	}, "FactomDataEntryWrapper", "factomDataEntryWrapper")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("address", "string"),
+		encoding.NewTypeField("account", "string"),
+		encoding.NewTypeField("amount", "uint64"),
+	}, "FactomTokenAmount", "factomTokenAmount")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("txID", "bytes32"),
+		encoding.NewTypeField("transaction", "bytes"),
+		encoding.NewTypeField("inclusions", "FactomBlockInclusion[]"),
+		encoding.NewTypeField("timestamp", "uint64"),
+		encoding.NewTypeField("inputs", "FactomTokenAmount[]"),
+		encoding.NewTypeField("outputs", "FactomTokenAmount[]"),
+		encoding.NewTypeField("creditOutputs", "FactomTokenAmount[]"),
+	}, "FactomTokenTransaction", "factomTokenTransaction")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("createIdentitySliding", "string[]"),
@@ -22261,6 +22904,38 @@ func (v *EthereumDataSignature) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&u)
 }
 
+func (v *FactomBlockInclusion) MarshalJSON() ([]byte, error) {
+	u := struct {
+		DirectoryBlockHeight uint64          `json:"directoryBlockHeight,omitempty"`
+		DirectoryBlockKeyMR  *string         `json:"directoryBlockKeyMR,omitempty"`
+		FactoidReceipt       *merkle.Receipt `json:"factoidReceipt,omitempty"`
+		FactoidBlockHeader   *string         `json:"factoidBlockHeader,omitempty"`
+		DirectoryReceipt     *merkle.Receipt `json:"directoryReceipt,omitempty"`
+		DirectoryBlockHeader *string         `json:"directoryBlockHeader,omitempty"`
+		ExtraData            *string         `json:"$epilogue,omitempty"`
+	}{}
+	if !(v.DirectoryBlockHeight == 0) {
+		u.DirectoryBlockHeight = v.DirectoryBlockHeight
+	}
+	if !(v.DirectoryBlockKeyMR == ([32]byte{})) {
+		u.DirectoryBlockKeyMR = encoding.ChainToJSON(&v.DirectoryBlockKeyMR)
+	}
+	if !(v.FactoidReceipt == nil) {
+		u.FactoidReceipt = v.FactoidReceipt
+	}
+	if !(len(v.FactoidBlockHeader) == 0) {
+		u.FactoidBlockHeader = encoding.BytesToJSON(v.FactoidBlockHeader)
+	}
+	if !(v.DirectoryReceipt == nil) {
+		u.DirectoryReceipt = v.DirectoryReceipt
+	}
+	if !(len(v.DirectoryBlockHeader) == 0) {
+		u.DirectoryBlockHeader = encoding.BytesToJSON(v.DirectoryBlockHeader)
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
 func (v *FactomDataEntry) MarshalJSON() ([]byte, error) {
 	u := struct {
 		AccountId *string                    `json:"accountId,omitempty"`
@@ -22302,6 +22977,42 @@ func (v *FactomDataEntryWrapper) MarshalJSON() ([]byte, error) {
 		for i, x := range v.FactomDataEntry.ExtIds {
 			u.ExtIds[i] = encoding.BytesToJSON(x)
 		}
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
+func (v *FactomTokenTransaction) MarshalJSON() ([]byte, error) {
+	u := struct {
+		TxID          *string                                  `json:"txID,omitempty"`
+		Transaction   *string                                  `json:"transaction,omitempty"`
+		Inclusions    encoding.JsonList[*FactomBlockInclusion] `json:"inclusions,omitempty"`
+		Timestamp     uint64                                   `json:"timestamp,omitempty"`
+		Inputs        encoding.JsonList[*FactomTokenAmount]    `json:"inputs,omitempty"`
+		Outputs       encoding.JsonList[*FactomTokenAmount]    `json:"outputs,omitempty"`
+		CreditOutputs encoding.JsonList[*FactomTokenAmount]    `json:"creditOutputs,omitempty"`
+		ExtraData     *string                                  `json:"$epilogue,omitempty"`
+	}{}
+	if !(v.TxID == ([32]byte{})) {
+		u.TxID = encoding.ChainToJSON(&v.TxID)
+	}
+	if !(len(v.Transaction) == 0) {
+		u.Transaction = encoding.BytesToJSON(v.Transaction)
+	}
+	if !(len(v.Inclusions) == 0) {
+		u.Inclusions = v.Inclusions
+	}
+	if !(v.Timestamp == 0) {
+		u.Timestamp = v.Timestamp
+	}
+	if !(len(v.Inputs) == 0) {
+		u.Inputs = v.Inputs
+	}
+	if !(len(v.Outputs) == 0) {
+		u.Outputs = v.Outputs
+	}
+	if !(len(v.CreditOutputs) == 0) {
+		u.CreditOutputs = v.CreditOutputs
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -25331,6 +26042,51 @@ func (v *EthereumDataSignature) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (v *FactomBlockInclusion) UnmarshalJSON(data []byte) error {
+	u := struct {
+		DirectoryBlockHeight uint64          `json:"directoryBlockHeight,omitempty"`
+		DirectoryBlockKeyMR  *string         `json:"directoryBlockKeyMR,omitempty"`
+		FactoidReceipt       *merkle.Receipt `json:"factoidReceipt,omitempty"`
+		FactoidBlockHeader   *string         `json:"factoidBlockHeader,omitempty"`
+		DirectoryReceipt     *merkle.Receipt `json:"directoryReceipt,omitempty"`
+		DirectoryBlockHeader *string         `json:"directoryBlockHeader,omitempty"`
+		ExtraData            *string         `json:"$epilogue,omitempty"`
+	}{}
+	u.DirectoryBlockHeight = v.DirectoryBlockHeight
+	u.DirectoryBlockKeyMR = encoding.ChainToJSON(&v.DirectoryBlockKeyMR)
+	u.FactoidReceipt = v.FactoidReceipt
+	u.FactoidBlockHeader = encoding.BytesToJSON(v.FactoidBlockHeader)
+	u.DirectoryReceipt = v.DirectoryReceipt
+	u.DirectoryBlockHeader = encoding.BytesToJSON(v.DirectoryBlockHeader)
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	v.DirectoryBlockHeight = u.DirectoryBlockHeight
+	if x, err := encoding.ChainFromJSON(u.DirectoryBlockKeyMR); err != nil {
+		return fmt.Errorf("error decoding DirectoryBlockKeyMR: %w", err)
+	} else {
+		v.DirectoryBlockKeyMR = *x
+	}
+	v.FactoidReceipt = u.FactoidReceipt
+	if x, err := encoding.BytesFromJSON(u.FactoidBlockHeader); err != nil {
+		return fmt.Errorf("error decoding FactoidBlockHeader: %w", err)
+	} else {
+		v.FactoidBlockHeader = x
+	}
+	v.DirectoryReceipt = u.DirectoryReceipt
+	if x, err := encoding.BytesFromJSON(u.DirectoryBlockHeader); err != nil {
+		return fmt.Errorf("error decoding DirectoryBlockHeader: %w", err)
+	} else {
+		v.DirectoryBlockHeader = x
+	}
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (v *FactomDataEntry) UnmarshalJSON(data []byte) error {
 	u := struct {
 		AccountId *string                    `json:"accountId,omitempty"`
@@ -25408,6 +26164,50 @@ func (v *FactomDataEntryWrapper) UnmarshalJSON(data []byte) error {
 			v.FactomDataEntry.ExtIds[i] = x
 		}
 	}
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (v *FactomTokenTransaction) UnmarshalJSON(data []byte) error {
+	u := struct {
+		TxID          *string                                  `json:"txID,omitempty"`
+		Transaction   *string                                  `json:"transaction,omitempty"`
+		Inclusions    encoding.JsonList[*FactomBlockInclusion] `json:"inclusions,omitempty"`
+		Timestamp     uint64                                   `json:"timestamp,omitempty"`
+		Inputs        encoding.JsonList[*FactomTokenAmount]    `json:"inputs,omitempty"`
+		Outputs       encoding.JsonList[*FactomTokenAmount]    `json:"outputs,omitempty"`
+		CreditOutputs encoding.JsonList[*FactomTokenAmount]    `json:"creditOutputs,omitempty"`
+		ExtraData     *string                                  `json:"$epilogue,omitempty"`
+	}{}
+	u.TxID = encoding.ChainToJSON(&v.TxID)
+	u.Transaction = encoding.BytesToJSON(v.Transaction)
+	u.Inclusions = v.Inclusions
+	u.Timestamp = v.Timestamp
+	u.Inputs = v.Inputs
+	u.Outputs = v.Outputs
+	u.CreditOutputs = v.CreditOutputs
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	if x, err := encoding.ChainFromJSON(u.TxID); err != nil {
+		return fmt.Errorf("error decoding TxID: %w", err)
+	} else {
+		v.TxID = *x
+	}
+	if x, err := encoding.BytesFromJSON(u.Transaction); err != nil {
+		return fmt.Errorf("error decoding Transaction: %w", err)
+	} else {
+		v.Transaction = x
+	}
+	v.Inclusions = u.Inclusions
+	v.Timestamp = u.Timestamp
+	v.Inputs = u.Inputs
+	v.Outputs = u.Outputs
+	v.CreditOutputs = u.CreditOutputs
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

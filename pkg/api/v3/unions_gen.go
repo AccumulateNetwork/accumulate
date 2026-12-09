@@ -35,6 +35,8 @@ func NewRecord(typ RecordType) (Record, error) {
 		return new(ChainRecord), nil
 	case RecordTypeError:
 		return new(ErrorRecord), nil
+	case RecordTypeFactomToken:
+		return new(FactomTokenRecord), nil
 	case RecordTypeIndexEntry:
 		return new(IndexEntryRecord), nil
 	case RecordTypeKey:
@@ -104,6 +106,12 @@ func EqualRecord(a, b Record) bool {
 			return b == nil
 		}
 		b, ok := b.(*ErrorRecord)
+		return ok && a.Equal(b)
+	case *FactomTokenRecord:
+		if a == nil {
+			return b == nil
+		}
+		b, ok := b.(*FactomTokenRecord)
 		return ok && a.Equal(b)
 	case *IndexEntryRecord:
 		if a == nil {
@@ -177,6 +185,8 @@ func CopyRecord(v Record) Record {
 	case *ChainRecord:
 		return v.Copy()
 	case *ErrorRecord:
+		return v.Copy()
+	case *FactomTokenRecord:
 		return v.Copy()
 	case *IndexEntryRecord:
 		return v.Copy()
@@ -280,6 +290,8 @@ func NewQuery(typ QueryType) (Query, error) {
 		return new(DelegateSearchQuery), nil
 	case QueryTypeDirectory:
 		return new(DirectoryQuery), nil
+	case QueryTypeFactomToken:
+		return new(FactomTokenQuery), nil
 	case QueryTypeMessageHashSearch:
 		return new(MessageHashSearchQuery), nil
 	case QueryTypePending:
@@ -364,6 +376,12 @@ func EqualQuery(a, b Query) bool {
 		}
 		b, ok := b.(*DirectoryQuery)
 		return ok && a.Equal(b)
+	case *FactomTokenQuery:
+		if a == nil {
+			return b == nil
+		}
+		b, ok := b.(*FactomTokenQuery)
+		return ok && a.Equal(b)
 	case *MessageHashSearchQuery:
 		if a == nil {
 			return b == nil
@@ -416,6 +434,8 @@ func CopyQuery(v Query) Query {
 	case *DelegateSearchQuery:
 		return v.Copy()
 	case *DirectoryQuery:
+		return v.Copy()
+	case *FactomTokenQuery:
 		return v.Copy()
 	case *MessageHashSearchQuery:
 		return v.Copy()

@@ -49,6 +49,25 @@ DataQuery:
       pointer: true
       optional: true
 
+FactomTokenQuery:
+  union: { type: query }
+  description: asks for the Factom factoid transactions of the lite token account that is the scope, in Factom order, by index, by range, or by Factom transaction ID (#4664)
+  custom-is-valid: true
+  fields:
+    - name: Index
+      type: uint
+      optional: true
+      pointer: true
+    - name: TxID
+      description: is a Factom transaction ID; the transaction is returned whether or not it is the scope's
+      type: bytes
+      optional: true
+    - name: Range
+      type: RangeOptions
+      marshal-as: reference
+      pointer: true
+      optional: true
+
 DirectoryQuery:
   union: { type: query }
   fields:

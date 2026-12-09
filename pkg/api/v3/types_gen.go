@@ -398,6 +398,27 @@ type ErrorRecord struct {
 	extraData []byte
 }
 
+// FactomTokenQuery asks for the Factom factoid transactions of the lite token account that is the scope, in Factom order, by index, by range, or by Factom transaction ID (#4664).
+type FactomTokenQuery struct {
+	fieldsSet []bool
+	Index     *uint64 `json:"index,omitempty" form:"index" query:"index"`
+	// TxID is a Factom transaction ID; the transaction is returned whether or not it is the scope's.
+	TxID      []byte        `json:"txID,omitempty" form:"txID" query:"txID"`
+	Range     *RangeOptions `json:"range,omitempty" form:"range" query:"range"`
+	extraData []byte
+}
+
+// FactomTokenRecord is a Factom factoid transaction with its proof against Factom's directory blocks; it is not account state (#4664).
+type FactomTokenRecord struct {
+	fieldsSet []bool
+	// Account is the lite token account whose index holds the transaction; absent for a lookup by transaction ID.
+	Account *url.URL `json:"account,omitempty" form:"account" query:"account"`
+	// Index is the transaction's position in the account's index; absent for a lookup by transaction ID.
+	Index     *uint64                          `json:"index,omitempty" form:"index" query:"index"`
+	Value     *protocol.FactomTokenTransaction `json:"value,omitempty" form:"value" query:"value" validate:"required"`
+	extraData []byte
+}
+
 type FaucetOptions struct {
 	fieldsSet []bool
 	Token     *url.URL `json:"token,omitempty" form:"token" query:"token"`
@@ -845,6 +866,10 @@ func (*DirectoryQuery) QueryType() QueryType { return QueryTypeDirectory }
 func (*ErrorEvent) EventType() EventType { return EventTypeError }
 
 func (*ErrorRecord) RecordType() RecordType { return RecordTypeError }
+
+func (*FactomTokenQuery) QueryType() QueryType { return QueryTypeFactomToken }
+
+func (*FactomTokenRecord) RecordType() RecordType { return RecordTypeFactomToken }
 
 func (*GlobalsEvent) EventType() EventType { return EventTypeGlobals }
 
@@ -1685,6 +1710,50 @@ func (v *ErrorRecord) Copy() *ErrorRecord {
 }
 
 func (v *ErrorRecord) CopyAsInterface() interface{} { return v.Copy() }
+
+func (v *FactomTokenQuery) Copy() *FactomTokenQuery {
+	u := new(FactomTokenQuery)
+
+	if v.Index != nil {
+		u.Index = new(uint64)
+		*u.Index = *v.Index
+	}
+	u.TxID = encoding.BytesCopy(v.TxID)
+	if v.Range != nil {
+		u.Range = (v.Range).Copy()
+	}
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *FactomTokenQuery) CopyAsInterface() interface{} { return v.Copy() }
+
+func (v *FactomTokenRecord) Copy() *FactomTokenRecord {
+	u := new(FactomTokenRecord)
+
+	if v.Account != nil {
+		u.Account = v.Account
+	}
+	if v.Index != nil {
+		u.Index = new(uint64)
+		*u.Index = *v.Index
+	}
+	if v.Value != nil {
+		u.Value = (v.Value).Copy()
+	}
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *FactomTokenRecord) CopyAsInterface() interface{} { return v.Copy() }
 
 func (v *FaucetOptions) Copy() *FaucetOptions {
 	u := new(FaucetOptions)
@@ -3514,6 +3583,59 @@ func (v *ErrorEvent) Equal(u *ErrorEvent) bool {
 }
 
 func (v *ErrorRecord) Equal(u *ErrorRecord) bool {
+	switch {
+	case v.Value == u.Value:
+		// equal
+	case v.Value == nil || u.Value == nil:
+		return false
+	case !((v.Value).Equal(u.Value)):
+		return false
+	}
+
+	return true
+}
+
+func (v *FactomTokenQuery) Equal(u *FactomTokenQuery) bool {
+	switch {
+	case v.Index == u.Index:
+		// equal
+	case v.Index == nil || u.Index == nil:
+		return false
+	case !(*v.Index == *u.Index):
+		return false
+	}
+	if !(bytes.Equal(v.TxID, u.TxID)) {
+		return false
+	}
+	switch {
+	case v.Range == u.Range:
+		// equal
+	case v.Range == nil || u.Range == nil:
+		return false
+	case !((v.Range).Equal(u.Range)):
+		return false
+	}
+
+	return true
+}
+
+func (v *FactomTokenRecord) Equal(u *FactomTokenRecord) bool {
+	switch {
+	case v.Account == u.Account:
+		// equal
+	case v.Account == nil || u.Account == nil:
+		return false
+	case !((v.Account).Equal(u.Account)):
+		return false
+	}
+	switch {
+	case v.Index == u.Index:
+		// equal
+	case v.Index == nil || u.Index == nil:
+		return false
+	case !(*v.Index == *u.Index):
+		return false
+	}
 	switch {
 	case v.Value == u.Value:
 		// equal
@@ -7026,6 +7148,125 @@ func (v *ErrorRecord) IsValid() error {
 		errs = append(errs, "field RecordType is missing")
 	}
 	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field Value is missing")
+	} else if v.Value == nil {
+		errs = append(errs, "field Value is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
+var fieldNames_FactomTokenQuery = []string{
+	1: "QueryType",
+	2: "Index",
+	3: "TxID",
+	4: "Range",
+}
+
+func (v *FactomTokenQuery) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	writer.WriteEnum(1, v.QueryType())
+	if !(v.Index == nil) {
+		writer.WriteUint(2, *v.Index)
+	}
+	if !(len(v.TxID) == 0) {
+		writer.WriteBytes(3, v.TxID)
+	}
+	if !(v.Range == nil) {
+		writer.WriteValue(4, v.Range.MarshalBinary)
+	}
+
+	_, _, err := writer.Reset(fieldNames_FactomTokenQuery)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *FactomTokenQuery) baseIsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field QueryType is missing")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
+var fieldNames_FactomTokenRecord = []string{
+	1: "RecordType",
+	2: "Account",
+	3: "Index",
+	4: "Value",
+}
+
+func (v *FactomTokenRecord) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	writer.WriteEnum(1, v.RecordType())
+	if !(v.Account == nil) {
+		writer.WriteUrl(2, v.Account)
+	}
+	if !(v.Index == nil) {
+		writer.WriteUint(3, *v.Index)
+	}
+	if !(v.Value == nil) {
+		writer.WriteValue(4, v.Value.MarshalBinary)
+	}
+
+	_, _, err := writer.Reset(fieldNames_FactomTokenRecord)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *FactomTokenRecord) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field RecordType is missing")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
 		errs = append(errs, "field Value is missing")
 	} else if v.Value == nil {
 		errs = append(errs, "field Value is not set")
@@ -11416,6 +11657,88 @@ func (v *ErrorRecord) UnmarshalFieldsFrom(reader *encoding.Reader) error {
 	return nil
 }
 
+func (v *FactomTokenQuery) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *FactomTokenQuery) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	var vQueryType QueryType
+	if x := new(QueryType); reader.ReadEnum(1, x) {
+		vQueryType = *x
+	}
+	if !(v.QueryType() == vQueryType) {
+		return fmt.Errorf("field QueryType: not equal: want %v, got %v", v.QueryType(), vQueryType)
+	}
+
+	return v.UnmarshalFieldsFrom(reader)
+}
+
+func (v *FactomTokenQuery) UnmarshalFieldsFrom(reader *encoding.Reader) error {
+	if x, ok := reader.ReadUint(2); ok {
+		v.Index = &x
+	}
+	if x, ok := reader.ReadBytes(3); ok {
+		v.TxID = x
+	}
+	if x := new(RangeOptions); reader.ReadValue(4, x.UnmarshalBinaryFrom) {
+		v.Range = x
+	}
+
+	seen, err := reader.Reset(fieldNames_FactomTokenQuery)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
+func (v *FactomTokenRecord) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *FactomTokenRecord) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	var vRecordType RecordType
+	if x := new(RecordType); reader.ReadEnum(1, x) {
+		vRecordType = *x
+	}
+	if !(v.RecordType() == vRecordType) {
+		return fmt.Errorf("field RecordType: not equal: want %v, got %v", v.RecordType(), vRecordType)
+	}
+
+	return v.UnmarshalFieldsFrom(reader)
+}
+
+func (v *FactomTokenRecord) UnmarshalFieldsFrom(reader *encoding.Reader) error {
+	if x, ok := reader.ReadUrl(2); ok {
+		v.Account = x
+	}
+	if x, ok := reader.ReadUint(3); ok {
+		v.Index = &x
+	}
+	if x := new(protocol.FactomTokenTransaction); reader.ReadValue(4, x.UnmarshalBinaryFrom) {
+		v.Value = x
+	}
+
+	seen, err := reader.Reset(fieldNames_FactomTokenRecord)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *FaucetOptions) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -13258,6 +13581,20 @@ func init() {
 	}, "ErrorRecord", "errorRecord")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("queryType", "string"),
+		encoding.NewTypeField("index", "uint64"),
+		encoding.NewTypeField("txID", "bytes"),
+		encoding.NewTypeField("range", "RangeOptions"),
+	}, "FactomTokenQuery", "factomTokenQuery")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("recordType", "string"),
+		encoding.NewTypeField("account", "string"),
+		encoding.NewTypeField("index", "uint64"),
+		encoding.NewTypeField("value", "protocol.FactomTokenTransaction"),
+	}, "FactomTokenRecord", "factomTokenRecord")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("token", "string"),
 	}, "FaucetOptions", "faucetOptions")
 
@@ -14354,6 +14691,50 @@ func (v *ErrorRecord) MarshalJSON() ([]byte, error) {
 		ExtraData  *string        `json:"$epilogue,omitempty"`
 	}{}
 	u.RecordType = v.RecordType()
+	if !(v.Value == nil) {
+		u.Value = v.Value
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
+func (v *FactomTokenQuery) MarshalJSON() ([]byte, error) {
+	u := struct {
+		QueryType QueryType     `json:"queryType"`
+		Index     *uint64       `json:"index,omitempty"`
+		TxID      *string       `json:"txID,omitempty"`
+		Range     *RangeOptions `json:"range,omitempty"`
+		ExtraData *string       `json:"$epilogue,omitempty"`
+	}{}
+	u.QueryType = v.QueryType()
+	if !(v.Index == nil) {
+		u.Index = v.Index
+	}
+	if !(len(v.TxID) == 0) {
+		u.TxID = encoding.BytesToJSON(v.TxID)
+	}
+	if !(v.Range == nil) {
+		u.Range = v.Range
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
+func (v *FactomTokenRecord) MarshalJSON() ([]byte, error) {
+	u := struct {
+		RecordType RecordType                       `json:"recordType"`
+		Account    *url.URL                         `json:"account,omitempty"`
+		Index      *uint64                          `json:"index,omitempty"`
+		Value      *protocol.FactomTokenTransaction `json:"value,omitempty"`
+		ExtraData  *string                          `json:"$epilogue,omitempty"`
+	}{}
+	u.RecordType = v.RecordType()
+	if !(v.Account == nil) {
+		u.Account = v.Account
+	}
+	if !(v.Index == nil) {
+		u.Index = v.Index
+	}
 	if !(v.Value == nil) {
 		u.Value = v.Value
 	}
@@ -16166,6 +16547,68 @@ func (v *ErrorRecord) UnmarshalJSON(data []byte) error {
 	if !(v.RecordType() == u.RecordType) {
 		return fmt.Errorf("field RecordType: not equal: want %v, got %v", v.RecordType(), u.RecordType)
 	}
+	v.Value = u.Value
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (v *FactomTokenQuery) UnmarshalJSON(data []byte) error {
+	u := struct {
+		QueryType QueryType     `json:"queryType"`
+		Index     *uint64       `json:"index,omitempty"`
+		TxID      *string       `json:"txID,omitempty"`
+		Range     *RangeOptions `json:"range,omitempty"`
+		ExtraData *string       `json:"$epilogue,omitempty"`
+	}{}
+	u.QueryType = v.QueryType()
+	u.Index = v.Index
+	u.TxID = encoding.BytesToJSON(v.TxID)
+	u.Range = v.Range
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	if !(v.QueryType() == u.QueryType) {
+		return fmt.Errorf("field QueryType: not equal: want %v, got %v", v.QueryType(), u.QueryType)
+	}
+	v.Index = u.Index
+	if x, err := encoding.BytesFromJSON(u.TxID); err != nil {
+		return fmt.Errorf("error decoding TxID: %w", err)
+	} else {
+		v.TxID = x
+	}
+	v.Range = u.Range
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (v *FactomTokenRecord) UnmarshalJSON(data []byte) error {
+	u := struct {
+		RecordType RecordType                       `json:"recordType"`
+		Account    *url.URL                         `json:"account,omitempty"`
+		Index      *uint64                          `json:"index,omitempty"`
+		Value      *protocol.FactomTokenTransaction `json:"value,omitempty"`
+		ExtraData  *string                          `json:"$epilogue,omitempty"`
+	}{}
+	u.RecordType = v.RecordType()
+	u.Account = v.Account
+	u.Index = v.Index
+	u.Value = v.Value
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	if !(v.RecordType() == u.RecordType) {
+		return fmt.Errorf("field RecordType: not equal: want %v, got %v", v.RecordType(), u.RecordType)
+	}
+	v.Account = u.Account
+	v.Index = u.Index
 	v.Value = u.Value
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {

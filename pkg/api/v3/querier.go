@@ -127,6 +127,25 @@ func (q Querier2) QueryDataEntries(ctx context.Context, scope *url.URL, query *D
 	return chainRangeOfMessages[*messaging.TransactionMessage](doQuery(q, ctx, scope, query))
 }
 
+// QueryFactomToken returns one Factom factoid transaction with its proofs,
+// by its position in the scope's index or by its Factom transaction ID
+// (#4664).
+func (q Querier2) QueryFactomToken(ctx context.Context, scope *url.URL, query *FactomTokenQuery) (*FactomTokenRecord, error) {
+	return recordIs[*FactomTokenRecord](doQuery(q, ctx, scope, query))
+}
+
+// QueryFactomTokens returns a range of the Factom factoid transactions of
+// the lite token account that is the scope (#4664).
+func (q Querier2) QueryFactomTokens(ctx context.Context, scope *url.URL, query *FactomTokenQuery) (*RecordRange[*FactomTokenRecord], error) {
+	if query == nil {
+		query = new(FactomTokenQuery)
+	}
+	if query.Range == nil {
+		query.Range = new(RangeOptions)
+	}
+	return rangeOf[*FactomTokenRecord](doQuery(q, ctx, scope, query))
+}
+
 func (q Querier2) QueryDirectoryUrls(ctx context.Context, scope *url.URL, query *DirectoryQuery) (*RecordRange[*UrlRecord], error) {
 	if query == nil {
 		query = new(DirectoryQuery)

@@ -66,6 +66,9 @@ QueryType:
   AccountStates:
     description: the sync state of named accounts, for a node pulling the state (executor.md, "Sync", §3)
     value: 0x09
+  FactomToken:
+    description: the Factom factoid transactions of a lite token account genesis converted from a Factom address, with their proofs against Factom's directory blocks (#4664)
+    value: 0x0A
 
   AnchorSearch:
     value: 0x10
@@ -96,6 +99,9 @@ RecordType:
   AccountStates:
     description: one page of account sync states, read from one view of a store
     value: 0x07
+  FactomToken:
+    description: a Factom factoid transaction with its proof against Factom's directory blocks (#4664)
+    value: 0x08
 
   Message:
     value: 0x10

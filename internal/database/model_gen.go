@@ -35,11 +35,12 @@ type Batch struct {
 	bptTag      *BPTWriteTag
 	block       uint64
 
-	bpt         *bpt.BPT
-	account     map[accountMapKey]*Account
-	message     map[messageMapKey]*Message
-	transaction map[transactionMapKey]*Transaction
-	systemData  map[systemDataMapKey]*SystemData
+	bpt               *bpt.BPT
+	account           map[accountMapKey]*Account
+	message           map[messageMapKey]*Message
+	factomTransaction map[factomTransactionMapKey]*FactomTransaction
+	transaction       map[transactionMapKey]*Transaction
+	systemData        map[systemDataMapKey]*SystemData
 }
 
 func (c *Batch) Key() *record.Key { return nil }
@@ -66,6 +67,18 @@ type messageMapKey struct {
 
 func (k messageKey) ForMap() messageMapKey {
 	return messageMapKey{k.Hash}
+}
+
+type factomTransactionKey struct {
+	TxID [32]byte
+}
+
+type factomTransactionMapKey struct {
+	TxID [32]byte
+}
+
+func (k factomTransactionKey) ForMap() factomTransactionMapKey {
+	return factomTransactionMapKey{k.TxID}
 }
 
 type transactionKey struct {
@@ -126,6 +139,19 @@ func (c *Batch) newMessage(k messageKey) *Message {
 	return v
 }
 
+func (c *Batch) FactomTransaction(txID [32]byte) *FactomTransaction {
+	return values.GetOrCreateMap(c, &c.factomTransaction, factomTransactionKey{txID}, (*Batch).newFactomTransaction)
+}
+
+func (c *Batch) newFactomTransaction(k factomTransactionKey) *FactomTransaction {
+	v := new(FactomTransaction)
+	v.logger = c.logger
+	v.store = c.store
+	v.key = (*record.Key)(nil).Append("FactomTransaction", k.TxID)
+	v.parent = c
+	return v
+}
+
 func (c *Batch) getTransaction(hash [32]byte) *Transaction {
 	return values.GetOrCreateMap(c, &c.transaction, transactionKey{hash}, (*Batch).newTransaction)
 }
@@ -180,28 +206,38 @@ func (c *Batch) baseResolve(key *record.Key) (record.Record, *record.Key, error)
 		}
 		v := c.Message(hash)
 		return v, key.SliceI(2), nil
-	case "Transaction":
+	case "FactomTransaction":
 		if key.Len() < 2 {
 			return nil, nil, errors.InternalError.With("bad key for batch (6)")
 		}
+		txID, okTxID := key.Get(1).([32]byte)
+		if !okTxID {
+			return nil, nil, errors.InternalError.With("bad key for batch (7)")
+		}
+		v := c.FactomTransaction(txID)
+		return v, key.SliceI(2), nil
+	case "Transaction":
+		if key.Len() < 2 {
+			return nil, nil, errors.InternalError.With("bad key for batch (8)")
+		}
 		hash, okHash := key.Get(1).([32]byte)
 		if !okHash {
-			return nil, nil, errors.InternalError.With("bad key for batch (7)")
+			return nil, nil, errors.InternalError.With("bad key for batch (9)")
 		}
 		v := c.getTransaction(hash)
 		return v, key.SliceI(2), nil
 	case "SystemData":
 		if key.Len() < 2 {
-			return nil, nil, errors.InternalError.With("bad key for batch (8)")
+			return nil, nil, errors.InternalError.With("bad key for batch (10)")
 		}
 		partition, okPartition := key.Get(1).(string)
 		if !okPartition {
-			return nil, nil, errors.InternalError.With("bad key for batch (9)")
+			return nil, nil, errors.InternalError.With("bad key for batch (11)")
 		}
 		v := c.SystemData(partition)
 		return v, key.SliceI(2), nil
 	default:
-		return nil, nil, errors.InternalError.With("bad key for batch (10)")
+		return nil, nil, errors.InternalError.With("bad key for batch (12)")
 	}
 }
 
@@ -219,6 +255,11 @@ func (c *Batch) IsDirty() bool {
 		}
 	}
 	for _, v := range c.message {
+		if v.IsDirty() {
+			return true
+		}
+	}
+	for _, v := range c.factomTransaction {
 		if v.IsDirty() {
 			return true
 		}
@@ -263,6 +304,7 @@ func (c *Batch) Walk(opts record.WalkOptions, fn record.WalkFunc) error {
 	values.WalkField(&err, c.bpt, c.newBPT, opts, fn)
 	values.WalkMap(&err, c.account, c.newAccount, nil, opts, fn)
 	values.WalkMap(&err, c.message, c.newMessage, nil, opts, fn)
+	values.WalkMap(&err, c.factomTransaction, c.newFactomTransaction, nil, opts, fn)
 	values.WalkMap(&err, c.transaction, c.newTransaction, nil, opts, fn)
 	values.WalkMap(&err, c.systemData, c.newSystemData, nil, opts, fn)
 	return err
@@ -279,6 +321,9 @@ func (c *Batch) baseCommit() error {
 		values.Commit(&err, v)
 	}
 	for _, v := range c.message {
+		values.Commit(&err, v)
+	}
+	for _, v := range c.factomTransaction {
 		values.Commit(&err, v)
 	}
 	for _, v := range c.transaction {
@@ -329,6 +374,7 @@ type Account struct {
 	syntheticAnchors           values.Set[[32]byte]
 	ethereumTxHashes           values.Set[[32]byte]
 	data                       *AccountData
+	factomTokens               values.Counted[[32]byte]
 }
 
 func (c *Account) Key() *record.Key { return c.key }
@@ -729,6 +775,14 @@ func (c *Account) newData() *AccountData {
 	return v
 }
 
+func (c *Account) FactomTokens() values.Counted[[32]byte] {
+	return values.GetOrCreate(c, &c.factomTokens, (*Account).newFactomTokens)
+}
+
+func (c *Account) newFactomTokens() values.Counted[[32]byte] {
+	return values.NewCounted(c.logger.L, c.store, c.key.Append("FactomTokens"), values.WrappedFactory(values.HashWrapper))
+}
+
 func (c *Account) Resolve(key *record.Key) (record.Record, *record.Key, error) {
 	if key.Len() == 0 {
 		return nil, nil, errors.InternalError.With("bad key for account (1)")
@@ -879,6 +933,8 @@ func (c *Account) Resolve(key *record.Key) (record.Record, *record.Key, error) {
 		return c.EthereumTxHashes(), key.SliceI(1), nil
 	case "Data":
 		return c.Data(), key.SliceI(1), nil
+	case "FactomTokens":
+		return c.FactomTokens(), key.SliceI(1), nil
 	default:
 		return nil, nil, errors.InternalError.With("bad key for account (22)")
 	}
@@ -1005,6 +1061,9 @@ func (c *Account) IsDirty() bool {
 	if values.IsDirty(c.data) {
 		return true
 	}
+	if values.IsDirty(c.factomTokens) {
+		return true
+	}
 
 	return false
 }
@@ -1084,6 +1143,9 @@ func (c *Account) Walk(opts record.WalkOptions, fn record.WalkFunc) error {
 		values.WalkField(&err, c.ethereumTxHashes, c.newEthereumTxHashes, opts, fn)
 	}
 	values.WalkField(&err, c.data, c.newData, opts, fn)
+	if !opts.IgnoreIndices {
+		values.WalkField(&err, c.factomTokens, c.newFactomTokens, opts, fn)
+	}
 	return err
 }
 
@@ -1145,6 +1207,7 @@ func (c *Account) baseCommit() error {
 	values.Commit(&err, c.syntheticAnchors)
 	values.Commit(&err, c.ethereumTxHashes)
 	values.Commit(&err, c.data)
+	values.Commit(&err, c.factomTokens)
 
 	return err
 }
@@ -2025,6 +2088,74 @@ func (c *Message) Commit() error {
 	values.Commit(&err, c.cause)
 	values.Commit(&err, c.produced)
 	values.Commit(&err, c.signers)
+
+	return err
+}
+
+type FactomTransaction struct {
+	logger logging.OptionalLogger
+	store  record.Store
+	key    *record.Key
+	parent *Batch
+
+	main values.Value[*protocol.FactomTokenTransaction]
+}
+
+func (c *FactomTransaction) Key() *record.Key { return c.key }
+
+func (c *FactomTransaction) Main() values.Value[*protocol.FactomTokenTransaction] {
+	return values.GetOrCreate(c, &c.main, (*FactomTransaction).newMain)
+}
+
+func (c *FactomTransaction) newMain() values.Value[*protocol.FactomTokenTransaction] {
+	return values.NewValue(c.logger.L, c.store, c.key.Append("Main"), false, values.Struct[protocol.FactomTokenTransaction]())
+}
+
+func (c *FactomTransaction) Resolve(key *record.Key) (record.Record, *record.Key, error) {
+	if key.Len() == 0 {
+		return nil, nil, errors.InternalError.With("bad key for factom transaction (1)")
+	}
+
+	switch key.Get(0) {
+	case "Main":
+		return c.Main(), key.SliceI(1), nil
+	default:
+		return nil, nil, errors.InternalError.With("bad key for factom transaction (2)")
+	}
+}
+
+func (c *FactomTransaction) IsDirty() bool {
+	if c == nil {
+		return false
+	}
+
+	if values.IsDirty(c.main) {
+		return true
+	}
+
+	return false
+}
+
+func (c *FactomTransaction) Walk(opts record.WalkOptions, fn record.WalkFunc) error {
+	if c == nil {
+		return nil
+	}
+
+	skip, err := values.WalkComposite(c, opts, fn)
+	if skip || err != nil {
+		return errors.UnknownError.Wrap(err)
+	}
+	values.WalkField(&err, c.main, c.newMain, opts, fn)
+	return err
+}
+
+func (c *FactomTransaction) Commit() error {
+	if c == nil {
+		return nil
+	}
+
+	var err error
+	values.Commit(&err, c.main)
 
 	return err
 }

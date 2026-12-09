@@ -123,6 +123,11 @@ func (s *Querier) Query(ctx context.Context, scope *url.URL, query api.Query) (a
 		fixRangeTo(query.Range, maxChainEntries)
 	case *api.DataQuery:
 		fixRange(query.Range)
+	case *api.FactomTokenQuery:
+		if query.Index == nil && query.TxID == nil && query.Range == nil {
+			query.Range = new(api.RangeOptions)
+		}
+		fixRange(query.Range)
 	case *api.DirectoryQuery:
 		fixRange(query.Range)
 	case *api.PendingQuery:
@@ -457,6 +462,9 @@ func (s *Querier) query(ctx context.Context, batch *database.Batch, scope *url.U
 
 	case *api.AccountStatesQuery:
 		return s.queryAccountStates(ctx, batch, scope, query)
+
+	case *api.FactomTokenQuery:
+		return s.queryFactomTokens(batch, scope, query)
 
 	default:
 		return nil, errors.NotAllowed.WithFormat("unknown query type %v", query.QueryType())

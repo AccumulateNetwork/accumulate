@@ -113,36 +113,48 @@ func (t *factomTransaction) put(b *database.Batch) error {
 
 var objectFileRE = regexp.MustCompile(`^objects-(\d+)\.dat$`)
 
-// readFactomDump calls fn with each entry of the object dump in dir, with
-// the metadata the import gave it, file by file in height order. A file that
-// starts at a height already read (a copy of an earlier file) is skipped; a
-// gap in the heights is an error.
-func readFactomDump(dir string, fn func(file string, entry interfaces.IEntry, md *factom.EntryMetadata) error, done func(file string)) error {
+// factomDumpFile is an object file of a Factom object dump.
+type factomDumpFile struct {
+	name, path string
+	height     int
+}
+
+// factomDumpFiles lists the object files of the dump in dir, in height
+// order.
+func factomDumpFiles(dir string) ([]factomDumpFile, error) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	type objFile struct {
-		name   string
-		height int
-	}
-	var files []objFile
+	var files []factomDumpFile
 	for _, e := range ents {
 		m := objectFileRE.FindStringSubmatch(e.Name())
 		if m == nil {
 			continue
 		}
 		h, _ := strconv.Atoi(m[1])
-		files = append(files, objFile{e.Name(), h})
+		files = append(files, factomDumpFile{e.Name(), filepath.Join(dir, e.Name()), h})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].height < files[j].height })
 	if len(files) == 0 {
-		return fmt.Errorf("no object files in %s", dir)
+		return nil, fmt.Errorf("no object files in %s", dir)
+	}
+	return files, nil
+}
+
+// readFactomDump calls fn with each entry of the object dump in dir, with
+// the metadata the import gave it, file by file in height order. A file that
+// starts at a height already read (a copy of an earlier file) is skipped; a
+// gap in the heights is an error.
+func readFactomDump(dir string, fn func(file string, entry interfaces.IEntry, md *factom.EntryMetadata) error, done func(file string)) error {
+	files, err := factomDumpFiles(dir)
+	if err != nil {
+		return err
 	}
 
 	next := 0 // the next directory block height expected
 	for _, f := range files {
-		input, err := os.ReadFile(filepath.Join(dir, f.name))
+		input, err := os.ReadFile(f.path)
 		if err != nil {
 			return err
 		}

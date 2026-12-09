@@ -61,7 +61,7 @@ func main() {
 	cmd.Flags().StringVar(&flag.SidecarFilter, "sidecar-filter", "", "a bloom filter of the sidecar's keys, from the sidecar-filter command: a key it rules out is not read from the sidecar")
 	cmd.Flags().StringVar(&flag.Factom, "factom", "", "fold in the Factom transactions genesis imported, from the factom-db command: a message a lite data account's chain names and neither the source nor the sidecar holds is read from this LevelDB")
 	cmd.Flags().BoolVar(&flag.Keep, "keep-snapshot", false, "keep the intermediate snapshot")
-	cmd.AddCommand(coverageCmd, compareCmd, marksCmd, repairCmd, sidecarFilterCmd, factomDBCmd)
+	cmd.AddCommand(coverageCmd, compareCmd, marksCmd, repairCmd, sidecarFilterCmd, factomDBCmd, factomTokensCmd, factomShowCmd)
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
