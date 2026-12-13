@@ -7,6 +7,7 @@
 package adapter
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -71,6 +72,7 @@ func TestWallopsWireElementResultMatchesUndecodable(t *testing.T) {
 			require.NoError(t, err)
 			return b
 		}
-		testGatedEnvelopeBytes(t, activate(protocol.ExecutorVersionVNext), activate(0x7f), protocol.ExecutorVersionV2Starbase)
+		testGatedEnvelopeBytes(t, activate(protocol.ExecutorVersionVNext), activate(0x7f), protocol.ExecutorVersionV2Starbase,
+			fmt.Sprintf("unsupported executor version %v", protocol.ExecutorVersionVNext))
 	})
 }

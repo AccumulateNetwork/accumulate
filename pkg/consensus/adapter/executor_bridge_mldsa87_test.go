@@ -9,6 +9,7 @@ package adapter
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -124,13 +125,25 @@ func testGatedEnvelopeResult(t *testing.T, env *messaging.Envelope, elem interfa
 	require.Positive(t, i)
 	undecodable := bytes.Clone(good)
 	undecodable[i+1] = 0x7f
-	testGatedEnvelopeBytes(t, good, undecodable, version)
+
+	// The gate names the element it refuses
+	var want string
+	switch elem := elem.(type) {
+	case protocol.Signature:
+		want = fmt.Sprintf("unsupported signature type %v", elem.Type())
+	case protocol.KeyPageOperation:
+		want = fmt.Sprintf("unsupported key page operation %v", elem.Type())
+	default:
+		t.Fatalf("unexpected gated element %T", elem)
+	}
+	testGatedEnvelopeBytes(t, good, undecodable, version, want)
 }
 
 // testGatedEnvelopeBytes checks that, at the given executor version,
 // validation and block production give the good envelope the result they give
-// the undecodable bytes.
-func testGatedEnvelopeBytes(t *testing.T, good, undecodable []byte, version protocol.ExecutorVersion) {
+// the undecodable bytes. Validation refuses the good envelope with the given
+// error.
+func testGatedEnvelopeBytes(t *testing.T, good, undecodable []byte, version protocol.ExecutorVersion, want string) {
 	logs := captureWarnings(t)
 	require.NoError(t, new(messaging.Envelope).UnmarshalBinary(good))
 	require.Error(t, new(messaging.Envelope).UnmarshalBinary(undecodable))
@@ -143,7 +156,7 @@ func testGatedEnvelopeBytes(t *testing.T, good, undecodable []byte, version prot
 	require.Zero(t, x.calls, "the executor saw an undecodable envelope")
 	err = bridge.ValidateTransaction(good)
 	require.ErrorIs(t, err, errors.BadRequest)
-	require.ErrorContains(t, err, "unsupported")
+	require.ErrorContains(t, err, want)
 	require.Equal(t, 1, x.calls)
 
 	// Block production
