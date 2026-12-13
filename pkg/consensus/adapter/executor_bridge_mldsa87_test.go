@@ -172,13 +172,13 @@ func testGatedEnvelopeBytes(t *testing.T, good, undecodable []byte, version prot
 		require.NoError(t, err, "one refused envelope must not fail the block")
 		return hash, x
 	}
-	want, xu := produce(undecodable)
+	wantHash, xu := produce(undecodable)
 	require.Zero(t, xu.calls, "the executor saw an undecodable envelope")
 	got, xg := produce(good)
 	require.Equal(t, 1, xg.calls)
 	require.Empty(t, xu.processed)
 	require.Empty(t, xg.processed, "a message of the envelope was executed")
-	require.Equal(t, want, got, "the block hash differs from that of a block with an undecodable envelope")
+	require.Equal(t, wantHash, got, "the block hash differs from that of a block with an undecodable envelope")
 
 	recs := logs.matching("Block execution accounting")
 	require.Len(t, recs, 2)
