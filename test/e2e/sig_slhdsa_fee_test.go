@@ -107,5 +107,10 @@ func TestSLHDSAValidationChecksFullFee(t *testing.T) {
 // SLH-DSA-SHAKE-256s is refused at validation unless the signer holds the
 // full fee.
 func TestSLHDSACreditPathsCheckFullFee(t *testing.T) {
-	testPQCreditPathsFee(t, ExecutorVersionV2Wallops, slhdsaKey)
+	testPQCreditPathsFee(t, ExecutorVersionV2Wallops, slhdsaKey, slhdsaCreditFee)
 }
+
+// slhdsaCreditFee is the credits an SLH-DSA signature costs on these
+// transactions, in credit units (the signature fee less the base signature
+// fee).
+const slhdsaCreditFee = 116
