@@ -8,6 +8,7 @@ package block
 
 import (
 	"log/slog"
+	"math"
 	"math/big"
 	"strings"
 
@@ -336,12 +337,40 @@ func (x UserSignature) verifyCanPay(batch *database.Batch, ctx *userSigContext) 
 	isLocal := ctx.signer.GetUrl().LocalTo(ctx.transaction.Header.Principal)
 	isDirect := ctx.signature.Type() != protocol.SignatureTypeDelegated
 
+	// A post-quantum signature is large, so validation checks that the
+	// signer holds its full fee, on every path
+	pq := x.isPostQuantumFee(ctx)
+
 	if isLocal && isDirect {
 		switch body := ctx.transaction.Body.(type) {
 		case *protocol.AddCredits:
+			// A post-quantum signer must already hold the full fee. A page
+			// with only post-quantum keys gets its first credits from
+			// another signer.
+			if pq {
+				err := x.verifySignerHolds(ctx, ctx.fee.AsUInt64())
+				if err != nil {
+					return err
+				}
+			}
 			return x.verifyTokenBalance(batch, ctx, &body.Amount)
 
 		case *protocol.BurnCredits:
+			// A post-quantum signer must hold the full fee, and the burn
+			// amount as well when it burns its own credits
+			if pq {
+				want := ctx.fee.AsUInt64()
+				if x.burnsFromSigner(ctx) {
+					if body.Amount > math.MaxUint64-want {
+						return errors.InsufficientCredits.WithFormat("insufficient credits: the burn amount plus the signature fee overflows")
+					}
+					want += body.Amount
+				}
+				err := x.verifySignerHolds(ctx, want)
+				if err != nil {
+					return err
+				}
+			}
 			return x.verifyCreditBalance(batch, ctx, body.Amount)
 		}
 	}
@@ -349,17 +378,43 @@ func (x UserSignature) verifyCanPay(batch *database.Batch, ctx *userSigContext) 
 	// In all other cases, verify the signer has at least 0.01 credits
 	minFee := protocol.FeeSignature.GetEnumValue()
 
-	// For an ML-DSA-87 signature, validation checks the full signature fee
-	if ctx.keySig.Type() == protocol.SignatureTypeMLDSA87 &&
-		ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled() &&
-		ctx.fee.AsUInt64() > minFee {
+	// For a post-quantum signature, validation checks the full signature fee
+	if pq && ctx.fee.AsUInt64() > minFee {
 		minFee = ctx.fee.AsUInt64()
 	}
-	if !ctx.signer.CanDebitCredits(minFee) {
+	return x.verifySignerHolds(ctx, minFee)
+}
+
+// isPostQuantumFee reports whether validation checks the full fee of the key
+// signature: ML-DSA-87 from V2 Starbase.
+func (UserSignature) isPostQuantumFee(ctx *userSigContext) bool {
+	switch ctx.keySig.Type() {
+	case protocol.SignatureTypeMLDSA87:
+		return ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled()
+	}
+	return false
+}
+
+// burnsFromSigner reports whether a burn debits the signer's own credits: the
+// signer is the principal, or the principal is a lite token account of the
+// signing lite identity.
+func (UserSignature) burnsFromSigner(ctx *userSigContext) bool {
+	principal := ctx.transaction.Header.Principal
+	signer := ctx.signer.GetUrl()
+	if signer.Equal(principal) {
+		return true
+	}
+	return ctx.signer.Type() == protocol.AccountTypeLiteIdentity &&
+		principal.RootIdentity().Equal(signer)
+}
+
+// verifySignerHolds verifies the signer holds at least the given credits.
+func (UserSignature) verifySignerHolds(ctx *userSigContext, amount uint64) error {
+	if !ctx.signer.CanDebitCredits(amount) {
 		return errors.InsufficientCredits.WithFormat(
 			"insufficient credits: have %s, want %s",
 			protocol.FormatAmount(ctx.signer.GetCreditBalance(), protocol.CreditPrecisionPower),
-			protocol.FormatAmount(minFee, protocol.CreditPrecisionPower))
+			protocol.FormatAmount(amount, protocol.CreditPrecisionPower))
 	}
 	return nil
 }
