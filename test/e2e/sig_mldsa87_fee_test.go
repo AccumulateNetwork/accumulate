@@ -122,14 +122,9 @@ func testPQCreditPathsFee(t *testing.T, version ExecutorVersion, pqKey func(test
 	burnSelf := func(b build.TransactionBuilder) build.SignatureBuilder {
 		return b.For(page1).BurnCredits(1).SignWith(page1)
 	}
-	// The principal is the signer's own page written with a query or a
-	// fragment: still the signer's own account
-	burnSelfQuery := func(b build.TransactionBuilder) build.SignatureBuilder {
-		return b.For(page1.WithQuery("x")).BurnCredits(1).SignWith(page1)
-	}
-	burnSelfFragment := func(b build.TransactionBuilder) build.SignatureBuilder {
-		return b.For(page1.WithFragment("x")).BurnCredits(1).SignWith(page1)
-	}
+	// A principal written with a query or a fragment is refused by the
+	// account URL check from Canaveral, before Starbase, so this branch has
+	// no such cases
 	burnOther := func(b build.TransactionBuilder) build.SignatureBuilder {
 		return b.For(page2).BurnCredits(1).SignWith(page1)
 	}
@@ -147,10 +142,6 @@ func testPQCreditPathsFee(t *testing.T, version ExecutorVersion, pqKey func(test
 		{"BurnCredits self amount only refused", false, burnSelf, func(uint64) uint64 { return burn }, false},
 		{"BurnCredits self amount plus fee less one refused", false, burnSelf, func(f uint64) uint64 { return burn + f - 1 }, false},
 		{"BurnCredits self amount plus fee admitted", false, burnSelf, func(f uint64) uint64 { return burn + f }, true},
-		{"BurnCredits self with query amount plus fee less one refused", false, burnSelfQuery, func(f uint64) uint64 { return burn + f - 1 }, false},
-		{"BurnCredits self with query amount plus fee admitted", false, burnSelfQuery, func(f uint64) uint64 { return burn + f }, true},
-		{"BurnCredits self with fragment amount plus fee less one refused", false, burnSelfFragment, func(f uint64) uint64 { return burn + f - 1 }, false},
-		{"BurnCredits self with fragment amount plus fee admitted", false, burnSelfFragment, func(f uint64) uint64 { return burn + f }, true},
 		{"BurnCredits other zero credits refused", false, burnOther, func(uint64) uint64 { return 0 }, false},
 		{"BurnCredits other fee less one refused", false, burnOther, func(f uint64) uint64 { return f - 1 }, false},
 		{"BurnCredits other exactly the fee admitted", false, burnOther, func(f uint64) uint64 { return f }, true},
@@ -294,10 +285,10 @@ func TestMLDSA87DelegatedCreditPathsCheckFullFee(t *testing.T) {
 	}
 }
 
-// From Kourou an AddCredits is not
-// charged the signature fee, but an ML-DSA-87 signer must still hold it. The
-// page ends with its credits plus the purchase.
-func TestMLDSA87AddCreditsFeeHeldNotCharged(t *testing.T) {
+// An AddCredits signed with ML-DSA-87 is charged the signature fee, which the
+// signer must hold. The page ends with its credits less the fee plus the
+// purchase.
+func TestMLDSA87AddCreditsFeeCharged(t *testing.T) {
 	alice := AccountUrl("alice")
 	page1 := alice.JoinPath("book", "1")
 
@@ -319,7 +310,6 @@ func TestMLDSA87AddCreditsFeeHeldNotCharged(t *testing.T) {
 	st := sim.SubmitTxnSuccessfully(env)
 	sim.StepUntil(Txn(st.TxID).Succeeds())
 
-	// Nothing was charged: the balance is the fee held plus the credits bought
 	var res *AddCreditsResult
 	View(t, sim.DatabaseFor(alice), func(batch *database.Batch) {
 		status, err := batch.Transaction2(st.TxID.Hash()).Status().Get()
@@ -328,5 +318,5 @@ func TestMLDSA87AddCreditsFeeHeldNotCharged(t *testing.T) {
 	})
 	require.NotZero(t, res.Credits)
 	page := GetAccount[*KeyPage](t, sim.DatabaseFor(alice), page1)
-	require.Equal(t, mldsa87DelegatedFee+res.Credits, page.CreditBalance)
+	require.Equal(t, mldsa87DelegatedFee-mldsa87CreditFee+res.Credits, page.CreditBalance)
 }
