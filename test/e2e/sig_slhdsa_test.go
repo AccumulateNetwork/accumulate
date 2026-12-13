@@ -75,7 +75,9 @@ func cloneSLHDSA(t *testing.T, env *messaging.Envelope) (*messaging.Envelope, *S
 // SLHDSAShake256s signature, direct or delegated at depth 1 or 20, is rejected
 // as a whole in validation (CheckTx) and in block execution, by the v1 and the
 // v2 executor, at Starbase as before it: nothing in it executes, as for an
-// envelope that fails to decode. From Wallops the same envelope executes.
+// envelope that fails to decode. From Wallops the same envelope executes in
+// every mode (direct, bridge and sharded), each signer is charged its fee, and
+// at depth 0 a SetSignaturePolicy transaction executes as well.
 func TestSLHDSAEnvelopeGate(t *testing.T) {
 	key := slhdsaKey(t, "signer")
 	modes := []struct {
@@ -92,9 +94,6 @@ func TestSLHDSAEnvelopeGate(t *testing.T) {
 			for _, mode := range modes {
 				if version == 0 && mode.name == " sharded" {
 					continue // the v1 executor has no sharded execution
-				}
-				if version.V2WallopsEnabled() && mode.name != "" {
-					continue // the accepting path is the same in every mode
 				}
 				t.Run(fmt.Sprintf("%s depth %d%s", versionName(version), depth, mode.name), func(t *testing.T) {
 					sim := mldsa87Sim(t, version, mode.opts...)
@@ -116,10 +115,35 @@ func TestSLHDSAEnvelopeGate(t *testing.T) {
 					txid := env.Transaction[0].ID()
 
 					if version.V2WallopsEnabled() {
+						// Each signer pays its own fee: the initiator its
+						// signature and the transaction, the SLH-DSA signer
+						// its signature and each delegation layer
+						edFee, err := new(FeeSchedule).ComputeSignatureFeeForVersion(env.Signatures[0], version)
+						require.NoError(t, err)
+						txnFee, err := new(FeeSchedule).ComputeTransactionFee(env.Transaction[0])
+						require.NoError(t, err)
+						slhFee, err := new(FeeSchedule).ComputeSignatureFeeForVersion(sig.Signatures[0], version)
+						require.NoError(t, err)
+						accounts := map[string]*url.URL{}
+						for _, u := range append([]*url.URL{page, signer}, delegators...) {
+							accounts[u.String()] = u
+						}
+						total := func() (n uint64) {
+							for _, u := range accounts {
+								n += GetAccount[*KeyPage](t, sim.DatabaseFor(u), u).CreditBalance
+							}
+							return n
+						}
+						before := total()
+
 						// Each delegation layer takes a few blocks
 						sim.SubmitSuccessfully(env)
 						sim.StepUntilN(400,
 							Txn(txid).Succeeds())
+						require.Equal(t, (edFee + txnFee - FeeSignature + slhFee).AsUInt64(), before-total(), "credits charged")
+						if depth == 0 {
+							slhdsaSetPolicyAccepted(t, sim, page, edKey, key)
+						}
 						return
 					}
 
@@ -161,6 +185,23 @@ func TestSLHDSAEnvelopeGate(t *testing.T) {
 			}
 		}
 	}
+}
+
+// slhdsaSetPolicyAccepted sets the signature policy of the page's book with a
+// transaction signed by the page's Ed25519 and SLH-DSA keys, and checks the
+// policy is set.
+func slhdsaSetPolicyAccepted(t *testing.T, sim *Sim, page *url.URL, edKey []byte, key *address.PrivateKey) {
+	t.Helper()
+	env := MustBuild(t, setPolicy(page, fams(famE, famS), nil).
+		SignWith(page).Version(1).Timestamp(10).PrivateKey(edKey))
+	sig := MustBuild(t, build.SignatureForTransaction(env.Transaction[0]).
+		Url(page).Version(1).Timestamp(11).PrivateKey(key))
+	env.Signatures = append(env.Signatures, sig.Signatures...)
+	sim.SubmitSuccessfully(env)
+	sim.StepUntil(
+		Txn(env.Transaction[0].ID()).Succeeds())
+	book := GetAccount[*KeyBook](t, sim.DatabaseFor(page), page.Identity())
+	require.Equal(t, fams(famE, famS), book.AcceptedFamilies)
 }
 
 // Delegation depth 21 is rejected for SLHDSAShake256s (depth 20 is accepted
