@@ -179,7 +179,8 @@ func TestClassifySkipsMLDSA87BeforeStarbase(t *testing.T) {
 // envelope check, so admitting what an executing peer refuses (pending below
 // Wallops) would leave the joining node holding what its peers do not. At
 // pending Wallops the executing block admits it and the collected block does
-// not, which only means it is executed by Process instead of staged.
+// not, which only means it is executed by Process instead of staged. Staging
+// judges both with the block version, so neither stages it.
 func TestCollectedBlockDoesNotAdmitTheWallopsNetworkUpdate(t *testing.T) {
 	op := &protocol.SetSignaturePolicyKeyPageOperation{Accepted: []protocol.SignatureFamily{protocol.SignatureFamilyMLDSA}}
 	update := &messaging.Envelope{Messages: []messaging.Message{&messaging.SyntheticMessage{
@@ -211,6 +212,19 @@ func TestCollectedBlockDoesNotAdmitTheWallopsNetworkUpdate(t *testing.T) {
 		// Collected: refused whatever the executing peers' pending version is
 		coll := &Block{Executor: x, executorVersion: protocol.ExecutorVersionV2Starbase, collected: true}
 		require.ErrorIs(t, coll.checkEnvelopeWireElements(update), errors.BadRequest, "pending %v", pending)
+
+		// Staging: an executing and a collected block both judge with the
+		// block version, so neither stages it whatever the pending version
+		// is; an executing block leaves it to Process
+		for _, collected := range []bool{false, true} {
+			b := stageTestBlock(t)
+			b.collected = collected
+			b.executorVersion = protocol.ExecutorVersionV2Starbase
+			b.Executor.globals().Active.ExecutorVersion = protocol.ExecutorVersionV2Starbase
+			b.Executor.globals().Pending.ExecutorVersion = pending
+			require.ErrorIs(t, b.checkStagedEnvelopeWireElements(update), errors.BadRequest, "pending %v collected=%v", pending, collected)
+			require.Empty(t, b.classify([]*messaging.Envelope{update}).streams, "pending %v collected=%v", pending, collected)
+		}
 	}
 }
 

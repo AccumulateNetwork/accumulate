@@ -44,3 +44,15 @@ func (b *Block) checkEnvelopeWireElements(envelope *messaging.Envelope) error {
 	}
 	return execute.CheckEnvelopeWireElements(b.executorVersion, pending, envelope)
 }
+
+// checkStagedEnvelopeWireElements applies [execute.CheckEnvelopeWireElements]
+// for staging, with the executor version of the block as both the active and
+// the pending version, in an executing block as in a collected one. Staging
+// classifies the envelopes before any of them runs, so an executing block and
+// a collected block stage the same envelopes even if something before
+// classification changed the pending version. An envelope this refuses and
+// [Block.checkEnvelopeWireElements] admits is executed by Process instead of
+// staged.
+func (b *Block) checkStagedEnvelopeWireElements(envelope *messaging.Envelope) error {
+	return execute.CheckEnvelopeWireElements(b.executorVersion, b.executorVersion, envelope)
+}
