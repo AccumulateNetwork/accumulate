@@ -193,7 +193,7 @@ KeyPageOperationType:
     value: 7
     description: sets the response threshold
   SetSignaturePolicy:
-    value: 8
+    value: 9
     description: sets the signature families a key book accepts and requires
 
 AccountAuthOperationType:

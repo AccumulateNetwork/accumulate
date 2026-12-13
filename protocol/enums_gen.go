@@ -189,7 +189,7 @@ const KeyPageOperationTypeSetRejectThreshold KeyPageOperationType = 6
 const KeyPageOperationTypeSetResponseThreshold KeyPageOperationType = 7
 
 // KeyPageOperationTypeSetSignaturePolicy sets the signature families a key book accepts and requires.
-const KeyPageOperationTypeSetSignaturePolicy KeyPageOperationType = 8
+const KeyPageOperationTypeSetSignaturePolicy KeyPageOperationType = 9
 
 // NetworkMaintenanceOperationTypeUnknown is used when the operation type is not known.
 const NetworkMaintenanceOperationTypeUnknown NetworkMaintenanceOperationType = 0
