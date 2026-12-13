@@ -337,16 +337,20 @@ func (x UserSignature) verifyCanPay(batch *database.Batch, ctx *userSigContext) 
 	isLocal := ctx.signer.GetUrl().LocalTo(ctx.transaction.Header.Principal)
 	isDirect := ctx.signature.Type() != protocol.SignatureTypeDelegated
 
-	// A post-quantum signature is large, so validation checks that the
-	// signer holds its full fee, on every path
+	// A post-quantum signature is large, so the signer must hold its full fee,
+	// on every path. This check runs at validation and again at execution
+	// (within the Starbase gate); at execution a failing check fails the
+	// signature message without a charge.
 	pq := x.isPostQuantumFee(ctx)
 
 	if isLocal && isDirect {
 		switch body := ctx.transaction.Body.(type) {
 		case *protocol.AddCredits:
-			// A post-quantum signer must already hold the full fee. A page
-			// with only post-quantum keys gets its first credits from
-			// another signer.
+			// A post-quantum signer must already hold the full fee, even
+			// though the Kourou waiver below means the fee is not charged on
+			// this transaction. A page with only post-quantum keys, or a
+			// post-quantum lite identity, can only be funded by another
+			// party's AddCredits.
 			if pq {
 				err := x.verifySignerHolds(ctx, ctx.fee.AsUInt64())
 				if err != nil {
@@ -401,11 +405,14 @@ func (UserSignature) isPostQuantumFee(ctx *userSigContext) bool {
 func (UserSignature) burnsFromSigner(ctx *userSigContext) bool {
 	principal := ctx.transaction.Header.Principal
 	signer := ctx.signer.GetUrl()
-	if signer.Equal(principal) {
+
+	// Compare account identities, not URLs: a query, fragment or user info
+	// does not make the signer's own account another account
+	if signer.AccountID32() == principal.AccountID32() {
 		return true
 	}
 	return ctx.signer.Type() == protocol.AccountTypeLiteIdentity &&
-		principal.RootIdentity().Equal(signer)
+		signer.AccountID32() == principal.IdentityAccountID32()
 }
 
 // verifySignerHolds verifies the signer holds at least the given credits.
