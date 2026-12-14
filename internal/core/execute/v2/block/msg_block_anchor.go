@@ -140,7 +140,10 @@ func (x BlockAnchor) check(ctx *MessageContext, batch *database.Batch) (*blockAn
 		}
 	}
 
-	if anchor.Signature == nil && anchor.Proof == nil {
+	// Every anchor carries a validator signature, with or without a proof.
+	// Recording an anchor without one fails on its signer, so no block can
+	// have executed one, and refusing it changes no executed block.
+	if anchor.Signature == nil {
 		return nil, errors.BadRequest.With("missing signature")
 	}
 	if anchor.Anchor == nil {
