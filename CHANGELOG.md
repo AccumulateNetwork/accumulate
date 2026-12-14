@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.6.12
+
+Malformed messages are refused instead of crashing the node. It touches only
+validation: no executor version change, no encoding change; 1.4.6.11 and this
+release interoperate. Every message it refuses crashed every node on every
+path before, so no executed block holds one and history replays the same.
+Deployed to mainnet and Kermit before publication.
+
+- A block anchor without a signature is refused, with or without a
+  collection proof (found in !1325)
+  - It passed CheckTx and then stopped every node executing the block.
+- A signature request or credit payment with no cause no longer stops the
+  node at commit.
+- A message whose ID names no account (a nil signer, source network,
+  destination or authority) is refused instead of crashing the node when its
+  result is encoded.
+- A delegated or remote signature with no inner signature, or an authority
+  signature with no transaction ID, is refused instead of crashing the node.
+- A synthetic message whose sequence has no source is refused.
+
 ## 1.4.6.11
 
 The pre-reorg history sidecar (#4273, #4567), served through the API. It
