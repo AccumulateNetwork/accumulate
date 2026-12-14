@@ -352,6 +352,9 @@ func (m *MessageContext) recordMessageAndStatus(batch *database.Batch, status *p
 	// If this message was caused by another message, record that
 	if msg, ok := m.message.(messaging.MessageWithCauses); ok {
 		for _, cause := range msg.GetCauses() {
+			if cause == nil {
+				continue
+			}
 			err = batch.Message(msg.Hash()).Cause().Add(cause)
 			if err != nil {
 				return errors.UnknownError.WithFormat("add cause: %w", err)

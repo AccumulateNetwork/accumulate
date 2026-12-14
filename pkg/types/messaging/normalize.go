@@ -132,6 +132,13 @@ func (e *Envelope) Normalize() ([]Message, error) {
 		return nil, errors.BadRequest.WithFormat("transaction %X is not signed", hash[:4]) //nolint:rangevarref
 	}
 
+	// A message named without an account cannot have its status recorded
+	for i, msg := range messages {
+		if id := msg.ID(); id == nil || id.Account() == nil {
+			return nil, errors.BadRequest.WithFormat("message %d: missing account", i)
+		}
+	}
+
 	return messages, nil
 }
 
@@ -159,6 +166,7 @@ func wellFormed(msg Message) error {
 		if m.Signature == nil {
 			return errors.BadRequest.With("missing signature")
 		}
+		return signatureNamed(m.Signature, m.TxID != nil)
 	case *BlockAnchor:
 		if m.Anchor == nil {
 			return errors.BadRequest.With("missing anchor")
@@ -223,5 +231,30 @@ func sortUpdates[T interface{ keyHash() [32]byte }](l []T) func(i, j int) bool {
 	return func(i, j int) bool {
 		a, b := l[i].keyHash(), l[j].keyHash()
 		return bytes.Compare(a[:], b[:]) < 0
+	}
+}
+
+// signatureNamed refuses a signature whose transaction hash or routing
+// location cannot be read without a nil dereference.
+func signatureNamed(sig protocol.Signature, hasTxID bool) error {
+	for {
+		switch s := sig.(type) {
+		case nil:
+			return errors.BadRequest.With("missing inner signature")
+		case *protocol.DelegatedSignature:
+			sig = s.Signature
+		case *protocol.RemoteSignature:
+			if hasTxID {
+				return nil
+			}
+			sig = s.Signature
+		case *protocol.AuthoritySignature:
+			if s.TxID == nil && (!hasTxID || len(s.Delegator) == 0) {
+				return errors.BadRequest.With("missing transaction ID")
+			}
+			return nil
+		default:
+			return nil
+		}
 	}
 }
