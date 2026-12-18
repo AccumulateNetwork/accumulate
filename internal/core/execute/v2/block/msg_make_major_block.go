@@ -40,6 +40,11 @@ func (MakeMajorBlock) check(ctx *MessageContext) (*messaging.MakeMajorBlock, err
 		return nil, errors.BadRequest.WithFormat("cannot execute %v outside of a synthetic message", req.Type())
 	}
 
+	err := ctx.requireFromDirectory()
+	if err != nil {
+		return nil, err
+	}
+
 	return req, nil
 }
 

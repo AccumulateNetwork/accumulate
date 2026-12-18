@@ -10,10 +10,12 @@ import (
 	"log/slog"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/internal"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -71,6 +73,39 @@ func (m *MessageContext) txnWith(txn *protocol.Transaction) *TransactionContext 
 	t.MessageContext = m
 	t.transaction = txn
 	return t
+}
+
+// syntheticSource returns the partition that sent the message: the source of
+// the nearest enclosing sequenced message, whose signature and proof the
+// synthetic message executor verified, or this partition for a message it
+// produced for itself. It returns false if there is neither.
+func (m *MessageContext) syntheticSource() (*url.URL, bool) {
+	for p := m.parent; p != nil; p = p.parent {
+		switch msg := p.message.(type) {
+		case *messaging.SequencedMessage:
+			return msg.Source, msg.Source != nil
+		case *internal.PseudoSynthetic:
+			return m.Executor.Describe.PartitionUrl().URL, true
+		}
+	}
+	return nil, false
+}
+
+// requireFromDirectory refuses a message the directory alone may send, such as
+// a network update, unless the directory sent it. Until the network turns on
+// KourouPatch1 the sender is not checked.
+func (m *MessageContext) requireFromDirectory() error {
+	if !m.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+	source, ok := m.syntheticSource()
+	if !ok {
+		return errors.BadRequest.WithFormat("%v has no authenticated source", m.message.Type())
+	}
+	if !protocol.IsDnUrl(source) {
+		return errors.Unauthorized.WithFormat("%v must come from the directory, not %v", m.message.Type(), source)
+	}
+	return nil
 }
 
 // isWithin returns true if the given message type appears somewhere in the

@@ -14,6 +14,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 	"golang.org/x/exp/slices"
 )
@@ -49,6 +50,18 @@ func (DidUpdateExecutorVersion) check(ctx *MessageContext, msg *messaging.DidUpd
 	})
 	if !ok {
 		return errors.BadRequest.WithFormat("%q is not the name of a BVN", msg.Partition)
+	}
+
+	// A BVN reports its own version only (KourouPatch1)
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		source, ok := ctx.syntheticSource()
+		if !ok {
+			return errors.BadRequest.WithFormat("%v has no authenticated source", msg.Type())
+		}
+		id, ok := protocol.ParsePartitionUrl(source)
+		if !ok || !strings.EqualFold(id, msg.Partition) {
+			return errors.Unauthorized.WithFormat("%v for %s cannot come from %v", msg.Type(), msg.Partition, source)
+		}
 	}
 
 	return nil
