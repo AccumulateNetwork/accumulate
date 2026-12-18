@@ -234,3 +234,21 @@ PartitionExecutorVersion:
     - name: Version
       type: ExecutorVersion
       marshal-as: enum
+
+TransactionOutcome:
+  description: is the outcome of a transaction executed by a partition, from KourouPatch1 on. Its hash is an entry of the outcome chain of the partition's ledger
+  fields:
+    - name: TxID
+      description: is the ID of the transaction
+      type: txid
+      pointer: true
+    - name: Code
+      description: is the status code of the transaction
+      type: errors2.Status
+      marshal-as: enum
+    - name: ResultHash
+      description: is the hash of the transaction result, if it has one
+      type: hash
+    - name: BlockIndex
+      description: is the block that executed the transaction
+      type: uint

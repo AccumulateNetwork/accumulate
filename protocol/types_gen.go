@@ -1113,6 +1113,20 @@ type TransactionHeader struct {
 	extraData []byte
 }
 
+// TransactionOutcome is the outcome of a transaction executed by a partition, from KourouPatch1 on. Its hash is an entry of the outcome chain of the partition's ledger.
+type TransactionOutcome struct {
+	fieldsSet []bool
+	// TxID is the ID of the transaction.
+	TxID *url.TxID `json:"txID,omitempty" form:"txID" query:"txID" validate:"required"`
+	// Code is the status code of the transaction.
+	Code errors2.Status `json:"code,omitempty" form:"code" query:"code" validate:"required"`
+	// ResultHash is the hash of the transaction result, if it has one.
+	ResultHash [32]byte `json:"resultHash,omitempty" form:"resultHash" query:"resultHash" validate:"required"`
+	// BlockIndex is the block that executed the transaction.
+	BlockIndex uint64 `json:"blockIndex,omitempty" form:"blockIndex" query:"blockIndex" validate:"required"`
+	extraData  []byte
+}
+
 type TransactionResultSet struct {
 	fieldsSet []bool
 	Results   []*TransactionStatus `json:"results,omitempty" form:"results" query:"results" validate:"required"`
@@ -3717,6 +3731,25 @@ func (v *TransactionHeader) Copy() *TransactionHeader {
 }
 
 func (v *TransactionHeader) CopyAsInterface() interface{} { return v.Copy() }
+
+func (v *TransactionOutcome) Copy() *TransactionOutcome {
+	u := new(TransactionOutcome)
+
+	if v.TxID != nil {
+		u.TxID = v.TxID
+	}
+	u.Code = v.Code
+	u.ResultHash = v.ResultHash
+	u.BlockIndex = v.BlockIndex
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *TransactionOutcome) CopyAsInterface() interface{} { return v.Copy() }
 
 func (v *TransactionResultSet) Copy() *TransactionResultSet {
 	u := new(TransactionResultSet)
@@ -6437,6 +6470,28 @@ func (v *TransactionHeader) Equal(u *TransactionHeader) bool {
 	case v.HashLock == nil || u.HashLock == nil:
 		return false
 	case !((v.HashLock).Equal(u.HashLock)):
+		return false
+	}
+
+	return true
+}
+
+func (v *TransactionOutcome) Equal(u *TransactionOutcome) bool {
+	switch {
+	case v.TxID == u.TxID:
+		// equal
+	case v.TxID == nil || u.TxID == nil:
+		return false
+	case !((v.TxID).Equal(u.TxID)):
+		return false
+	}
+	if !(v.Code == u.Code) {
+		return false
+	}
+	if !(v.ResultHash == u.ResultHash) {
+		return false
+	}
+	if !(v.BlockIndex == u.BlockIndex) {
 		return false
 	}
 
@@ -14644,6 +14699,82 @@ func (v *TransactionHeader) IsValid() error {
 	}
 }
 
+var fieldNames_TransactionOutcome = []string{
+	1: "TxID",
+	2: "Code",
+	3: "ResultHash",
+	4: "BlockIndex",
+}
+
+func (v *TransactionOutcome) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.TxID == nil) {
+		writer.WriteTxid(1, v.TxID)
+	}
+	if !(v.Code == 0) {
+		writer.WriteEnum(2, v.Code)
+	}
+	if !(v.ResultHash == ([32]byte{})) {
+		writer.WriteHash(3, &v.ResultHash)
+	}
+	if !(v.BlockIndex == 0) {
+		writer.WriteUint(4, v.BlockIndex)
+	}
+
+	_, _, err := writer.Reset(fieldNames_TransactionOutcome)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *TransactionOutcome) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field TxID is missing")
+	} else if v.TxID == nil {
+		errs = append(errs, "field TxID is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field Code is missing")
+	} else if v.Code == 0 {
+		errs = append(errs, "field Code is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field ResultHash is missing")
+	} else if v.ResultHash == ([32]byte{}) {
+		errs = append(errs, "field ResultHash is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field BlockIndex is missing")
+	} else if v.BlockIndex == 0 {
+		errs = append(errs, "field BlockIndex is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
 var fieldNames_TransactionResultSet = []string{
 	1: "Results",
 }
@@ -20241,6 +20372,38 @@ func (v *TransactionHeader) UnmarshalBinaryFrom(rd io.Reader) error {
 	return nil
 }
 
+func (v *TransactionOutcome) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *TransactionOutcome) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadTxid(1); ok {
+		v.TxID = x
+	}
+	if x := new(errors2.Status); reader.ReadEnum(2, x) {
+		v.Code = *x
+	}
+	if x, ok := reader.ReadHash(3); ok {
+		v.ResultHash = *x
+	}
+	if x, ok := reader.ReadUint(4); ok {
+		v.BlockIndex = x
+	}
+
+	seen, err := reader.Reset(fieldNames_TransactionOutcome)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *TransactionResultSet) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -21784,6 +21947,13 @@ func init() {
 		encoding.NewTypeField("authorities", "string[]"),
 		encoding.NewTypeField("hashLock", "HashLockOptions"),
 	}, "TransactionHeader", "transactionHeader")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("txID", "string"),
+		encoding.NewTypeField("code", "string"),
+		encoding.NewTypeField("resultHash", "bytes32"),
+		encoding.NewTypeField("blockIndex", "uint64"),
+	}, "TransactionOutcome", "transactionOutcome")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("results", "TransactionStatus[]"),
@@ -24308,6 +24478,30 @@ func (v *TransactionHeader) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.HashLock == nil) {
 		u.HashLock = v.HashLock
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
+func (v *TransactionOutcome) MarshalJSON() ([]byte, error) {
+	u := struct {
+		TxID       *url.TxID      `json:"txID,omitempty"`
+		Code       errors2.Status `json:"code,omitempty"`
+		ResultHash *string        `json:"resultHash,omitempty"`
+		BlockIndex uint64         `json:"blockIndex,omitempty"`
+		ExtraData  *string        `json:"$epilogue,omitempty"`
+	}{}
+	if !(v.TxID == nil) {
+		u.TxID = v.TxID
+	}
+	if !(v.Code == 0) {
+		u.Code = v.Code
+	}
+	if !(v.ResultHash == ([32]byte{})) {
+		u.ResultHash = encoding.ChainToJSON(&v.ResultHash)
+	}
+	if !(v.BlockIndex == 0) {
+		u.BlockIndex = v.BlockIndex
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -28021,6 +28215,37 @@ func (v *TransactionHeader) UnmarshalJSON(data []byte) error {
 	v.HoldUntil = u.HoldUntil
 	v.Authorities = u.Authorities
 	v.HashLock = u.HashLock
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (v *TransactionOutcome) UnmarshalJSON(data []byte) error {
+	u := struct {
+		TxID       *url.TxID      `json:"txID,omitempty"`
+		Code       errors2.Status `json:"code,omitempty"`
+		ResultHash *string        `json:"resultHash,omitempty"`
+		BlockIndex uint64         `json:"blockIndex,omitempty"`
+		ExtraData  *string        `json:"$epilogue,omitempty"`
+	}{}
+	u.TxID = v.TxID
+	u.Code = v.Code
+	u.ResultHash = encoding.ChainToJSON(&v.ResultHash)
+	u.BlockIndex = v.BlockIndex
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	v.TxID = u.TxID
+	v.Code = u.Code
+	if x, err := encoding.ChainFromJSON(u.ResultHash); err != nil {
+		return fmt.Errorf("error decoding ResultHash: %w", err)
+	} else {
+		v.ResultHash = *x
+	}
+	v.BlockIndex = u.BlockIndex
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
