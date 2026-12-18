@@ -129,6 +129,24 @@ type AnnotatedReceipt struct {
 	extraData   []byte
 }
 
+// AuthorityDecision is the state of the signer that decided an authority's vote, when it voted.
+type AuthorityDecision struct {
+	fieldsSet []bool
+	// SignerVersion is the version of the signer.
+	SignerVersion uint64 `json:"signerVersion,omitempty" form:"signerVersion" query:"signerVersion" validate:"required"`
+	// KeyCount is the number of keys of the signer.
+	KeyCount uint64 `json:"keyCount,omitempty" form:"keyCount" query:"keyCount" validate:"required"`
+	// AcceptThreshold is the accept threshold of the signer.
+	AcceptThreshold uint64 `json:"acceptThreshold,omitempty" form:"acceptThreshold" query:"acceptThreshold" validate:"required"`
+	// RejectThreshold is the reject threshold of the signer, if set.
+	RejectThreshold uint64 `json:"rejectThreshold,omitempty" form:"rejectThreshold" query:"rejectThreshold" validate:"required"`
+	// ResponseThreshold is the response threshold of the signer, if set.
+	ResponseThreshold uint64 `json:"responseThreshold,omitempty" form:"responseThreshold" query:"responseThreshold" validate:"required"`
+	// Signatures are the hashes of the signer's active signatures that were counted.
+	Signatures [][32]byte `json:"signatures,omitempty" form:"signatures" query:"signatures" validate:"required"`
+	extraData  []byte
+}
+
 type AuthorityEntry struct {
 	fieldsSet []bool
 	Url       *url.URL `json:"url,omitempty" form:"url" query:"url" validate:"required"`
@@ -152,6 +170,8 @@ type AuthoritySignature struct {
 	Cause     *url.TxID  `json:"cause,omitempty" form:"cause" query:"cause" validate:"required"`
 	Delegator []*url.URL `json:"delegator,omitempty" form:"delegator" query:"delegator" validate:"required"`
 	Memo      string     `json:"memo,omitempty" form:"memo" query:"memo"`
+	// Decision records the state of the signer that decided the vote, once KourouPatch1 is on.
+	Decision  *AuthorityDecision `json:"decision,omitempty" form:"decision" query:"decision"`
 	extraData []byte
 }
 
@@ -614,7 +634,9 @@ type NetworkGlobals struct {
 	Limits            *NetworkLimits `json:"limits,omitempty" form:"limits" query:"limits" validate:"required"`
 	// BlockInterval the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration.
 	BlockInterval time.Duration `json:"blockInterval,omitempty" form:"blockInterval" query:"blockInterval" validate:"required"`
-	extraData     []byte
+	// KourouPatch is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level.
+	KourouPatch uint64 `json:"kourouPatch,omitempty" form:"kourouPatch" query:"kourouPatch"`
+	extraData   []byte
 }
 
 type NetworkLimits struct {
@@ -1666,6 +1688,29 @@ func (v *AnnotatedReceipt) Copy() *AnnotatedReceipt {
 
 func (v *AnnotatedReceipt) CopyAsInterface() interface{} { return v.Copy() }
 
+func (v *AuthorityDecision) Copy() *AuthorityDecision {
+	u := new(AuthorityDecision)
+
+	u.SignerVersion = v.SignerVersion
+	u.KeyCount = v.KeyCount
+	u.AcceptThreshold = v.AcceptThreshold
+	u.RejectThreshold = v.RejectThreshold
+	u.ResponseThreshold = v.ResponseThreshold
+	u.Signatures = make([][32]byte, len(v.Signatures))
+	for i, v := range v.Signatures {
+		v := v
+		u.Signatures[i] = v
+	}
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *AuthorityDecision) CopyAsInterface() interface{} { return v.Copy() }
+
 func (v *AuthorityEntry) Copy() *AuthorityEntry {
 	u := new(AuthorityEntry)
 
@@ -1707,6 +1752,9 @@ func (v *AuthoritySignature) Copy() *AuthoritySignature {
 		}
 	}
 	u.Memo = v.Memo
+	if v.Decision != nil {
+		u.Decision = (v.Decision).Copy()
+	}
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2702,6 +2750,7 @@ func (v *NetworkGlobals) Copy() *NetworkGlobals {
 		u.Limits = (v.Limits).Copy()
 	}
 	u.BlockInterval = v.BlockInterval
+	u.KourouPatch = v.KourouPatch
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -4237,6 +4286,34 @@ func (v *AnnotatedReceipt) Equal(u *AnnotatedReceipt) bool {
 	return true
 }
 
+func (v *AuthorityDecision) Equal(u *AuthorityDecision) bool {
+	if !(v.SignerVersion == u.SignerVersion) {
+		return false
+	}
+	if !(v.KeyCount == u.KeyCount) {
+		return false
+	}
+	if !(v.AcceptThreshold == u.AcceptThreshold) {
+		return false
+	}
+	if !(v.RejectThreshold == u.RejectThreshold) {
+		return false
+	}
+	if !(v.ResponseThreshold == u.ResponseThreshold) {
+		return false
+	}
+	if len(v.Signatures) != len(u.Signatures) {
+		return false
+	}
+	for i := range v.Signatures {
+		if !(v.Signatures[i] == u.Signatures[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
 func (v *AuthorityEntry) Equal(u *AuthorityEntry) bool {
 	switch {
 	case v.Url == u.Url:
@@ -4298,6 +4375,14 @@ func (v *AuthoritySignature) Equal(u *AuthoritySignature) bool {
 		}
 	}
 	if !(v.Memo == u.Memo) {
+		return false
+	}
+	switch {
+	case v.Decision == u.Decision:
+		// equal
+	case v.Decision == nil || u.Decision == nil:
+		return false
+	case !((v.Decision).Equal(u.Decision)):
 		return false
 	}
 
@@ -5340,6 +5425,9 @@ func (v *NetworkGlobals) Equal(u *NetworkGlobals) bool {
 		return false
 	}
 	if !(v.BlockInterval == u.BlockInterval) {
+		return false
+	}
+	if !(v.KourouPatch == u.KourouPatch) {
 		return false
 	}
 
@@ -7517,6 +7605,102 @@ func (v *AnnotatedReceipt) IsValid() error {
 	}
 }
 
+var fieldNames_AuthorityDecision = []string{
+	1: "SignerVersion",
+	2: "KeyCount",
+	3: "AcceptThreshold",
+	4: "RejectThreshold",
+	5: "ResponseThreshold",
+	6: "Signatures",
+}
+
+func (v *AuthorityDecision) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.SignerVersion == 0) {
+		writer.WriteUint(1, v.SignerVersion)
+	}
+	if !(v.KeyCount == 0) {
+		writer.WriteUint(2, v.KeyCount)
+	}
+	if !(v.AcceptThreshold == 0) {
+		writer.WriteUint(3, v.AcceptThreshold)
+	}
+	if !(v.RejectThreshold == 0) {
+		writer.WriteUint(4, v.RejectThreshold)
+	}
+	if !(v.ResponseThreshold == 0) {
+		writer.WriteUint(5, v.ResponseThreshold)
+	}
+	if !(len(v.Signatures) == 0) {
+		for _, v := range v.Signatures {
+			writer.WriteHash(6, &v)
+		}
+	}
+
+	_, _, err := writer.Reset(fieldNames_AuthorityDecision)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *AuthorityDecision) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field SignerVersion is missing")
+	} else if v.SignerVersion == 0 {
+		errs = append(errs, "field SignerVersion is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field KeyCount is missing")
+	} else if v.KeyCount == 0 {
+		errs = append(errs, "field KeyCount is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field AcceptThreshold is missing")
+	} else if v.AcceptThreshold == 0 {
+		errs = append(errs, "field AcceptThreshold is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field RejectThreshold is missing")
+	} else if v.RejectThreshold == 0 {
+		errs = append(errs, "field RejectThreshold is not set")
+	}
+	if len(v.fieldsSet) > 4 && !v.fieldsSet[4] {
+		errs = append(errs, "field ResponseThreshold is missing")
+	} else if v.ResponseThreshold == 0 {
+		errs = append(errs, "field ResponseThreshold is not set")
+	}
+	if len(v.fieldsSet) > 5 && !v.fieldsSet[5] {
+		errs = append(errs, "field Signatures is missing")
+	} else if len(v.Signatures) == 0 {
+		errs = append(errs, "field Signatures is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
 var fieldNames_AuthorityEntry = []string{
 	1: "Url",
 	2: "Disabled",
@@ -7584,6 +7768,7 @@ var fieldNames_AuthoritySignature = []string{
 	6: "Cause",
 	7: "Delegator",
 	8: "Memo",
+	9: "Decision",
 }
 
 func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
@@ -7619,6 +7804,9 @@ func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
 	}
 	if !(len(v.Memo) == 0) {
 		writer.WriteString(8, v.Memo)
+	}
+	if !(v.Decision == nil) {
+		writer.WriteValue(9, v.Decision.MarshalBinary)
 	}
 
 	_, _, err := writer.Reset(fieldNames_AuthoritySignature)
@@ -10988,6 +11176,7 @@ var fieldNames_NetworkGlobals = []string{
 	5: "FeeSchedule",
 	6: "Limits",
 	7: "BlockInterval",
+	8: "KourouPatch",
 }
 
 func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
@@ -11020,6 +11209,9 @@ func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		writer.WriteDuration(7, v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		writer.WriteUint(8, v.KourouPatch)
 	}
 
 	_, _, err := writer.Reset(fieldNames_NetworkGlobals)
@@ -16053,6 +16245,48 @@ func (v *AnnotatedReceipt) UnmarshalBinaryFrom(rd io.Reader) error {
 	return nil
 }
 
+func (v *AuthorityDecision) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *AuthorityDecision) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadUint(1); ok {
+		v.SignerVersion = x
+	}
+	if x, ok := reader.ReadUint(2); ok {
+		v.KeyCount = x
+	}
+	if x, ok := reader.ReadUint(3); ok {
+		v.AcceptThreshold = x
+	}
+	if x, ok := reader.ReadUint(4); ok {
+		v.RejectThreshold = x
+	}
+	if x, ok := reader.ReadUint(5); ok {
+		v.ResponseThreshold = x
+	}
+	for {
+		if x, ok := reader.ReadHash(6); ok {
+			v.Signatures = append(v.Signatures, *x)
+		} else {
+			break
+		}
+	}
+
+	seen, err := reader.Reset(fieldNames_AuthorityDecision)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *AuthorityEntry) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -16122,6 +16356,9 @@ func (v *AuthoritySignature) UnmarshalFieldsFrom(reader *encoding.Reader) error 
 	}
 	if x, ok := reader.ReadString(8); ok {
 		v.Memo = x
+	}
+	if x := new(AuthorityDecision); reader.ReadValue(9, x.UnmarshalBinaryFrom) {
+		v.Decision = x
 	}
 
 	seen, err := reader.Reset(fieldNames_AuthoritySignature)
@@ -18058,6 +18295,9 @@ func (v *NetworkGlobals) UnmarshalBinaryFrom(rd io.Reader) error {
 	}
 	if x, ok := reader.ReadDuration(7); ok {
 		v.BlockInterval = x
+	}
+	if x, ok := reader.ReadUint(8); ok {
+		v.KourouPatch = x
 	}
 
 	seen, err := reader.Reset(fieldNames_NetworkGlobals)
@@ -20745,6 +20985,15 @@ func init() {
 	}, "AnnotatedReceipt", "annotatedReceipt")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("signerVersion", "uint64"),
+		encoding.NewTypeField("keyCount", "uint64"),
+		encoding.NewTypeField("acceptThreshold", "uint64"),
+		encoding.NewTypeField("rejectThreshold", "uint64"),
+		encoding.NewTypeField("responseThreshold", "uint64"),
+		encoding.NewTypeField("signatures", "bytes32[]"),
+	}, "AuthorityDecision", "authorityDecision")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("url", "string"),
 		encoding.NewTypeField("disabled", "bool"),
 	}, "AuthorityEntry", "authorityEntry")
@@ -20758,6 +21007,7 @@ func init() {
 		encoding.NewTypeField("cause", "string"),
 		encoding.NewTypeField("delegator", "string[]"),
 		encoding.NewTypeField("memo", "string"),
+		encoding.NewTypeField("decision", "AuthorityDecision"),
 	}, "AuthoritySignature", "authoritySignature")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21127,6 +21377,7 @@ func init() {
 		encoding.NewTypeField("feeSchedule", "FeeSchedule"),
 		encoding.NewTypeField("limits", "NetworkLimits"),
 		encoding.NewTypeField("blockInterval", "string"),
+		encoding.NewTypeField("kourouPatch", "uint64"),
 	}, "NetworkGlobals", "networkGlobals")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21827,6 +22078,41 @@ func (v *AnchorMetadata) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&u)
 }
 
+func (v *AuthorityDecision) MarshalJSON() ([]byte, error) {
+	u := struct {
+		SignerVersion     uint64                     `json:"signerVersion,omitempty"`
+		KeyCount          uint64                     `json:"keyCount,omitempty"`
+		AcceptThreshold   uint64                     `json:"acceptThreshold,omitempty"`
+		RejectThreshold   uint64                     `json:"rejectThreshold,omitempty"`
+		ResponseThreshold uint64                     `json:"responseThreshold,omitempty"`
+		Signatures        encoding.JsonList[*string] `json:"signatures,omitempty"`
+		ExtraData         *string                    `json:"$epilogue,omitempty"`
+	}{}
+	if !(v.SignerVersion == 0) {
+		u.SignerVersion = v.SignerVersion
+	}
+	if !(v.KeyCount == 0) {
+		u.KeyCount = v.KeyCount
+	}
+	if !(v.AcceptThreshold == 0) {
+		u.AcceptThreshold = v.AcceptThreshold
+	}
+	if !(v.RejectThreshold == 0) {
+		u.RejectThreshold = v.RejectThreshold
+	}
+	if !(v.ResponseThreshold == 0) {
+		u.ResponseThreshold = v.ResponseThreshold
+	}
+	if !(len(v.Signatures) == 0) {
+		u.Signatures = make(encoding.JsonList[*string], len(v.Signatures))
+		for i, x := range v.Signatures {
+			u.Signatures[i] = encoding.ChainToJSON(&x)
+		}
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
 func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 	u := struct {
 		Type      SignatureType               `json:"type"`
@@ -21837,6 +22123,7 @@ func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 		Cause     *url.TxID                   `json:"cause,omitempty"`
 		Delegator encoding.JsonList[*url.URL] `json:"delegator,omitempty"`
 		Memo      string                      `json:"memo,omitempty"`
+		Decision  *AuthorityDecision          `json:"decision,omitempty"`
 		ExtraData *string                     `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -21860,6 +22147,9 @@ func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 	}
 	if !(len(v.Memo) == 0) {
 		u.Memo = v.Memo
+	}
+	if !(v.Decision == nil) {
+		u.Decision = v.Decision
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -22933,6 +23223,7 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	if !((v.OperatorAcceptThreshold).Equal(new(Rational))) {
@@ -22955,6 +23246,9 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		u.KourouPatch = v.KourouPatch
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -24639,6 +24933,49 @@ func (v *AnchorMetadata) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (v *AuthorityDecision) UnmarshalJSON(data []byte) error {
+	u := struct {
+		SignerVersion     uint64                     `json:"signerVersion,omitempty"`
+		KeyCount          uint64                     `json:"keyCount,omitempty"`
+		AcceptThreshold   uint64                     `json:"acceptThreshold,omitempty"`
+		RejectThreshold   uint64                     `json:"rejectThreshold,omitempty"`
+		ResponseThreshold uint64                     `json:"responseThreshold,omitempty"`
+		Signatures        encoding.JsonList[*string] `json:"signatures,omitempty"`
+		ExtraData         *string                    `json:"$epilogue,omitempty"`
+	}{}
+	u.SignerVersion = v.SignerVersion
+	u.KeyCount = v.KeyCount
+	u.AcceptThreshold = v.AcceptThreshold
+	u.RejectThreshold = v.RejectThreshold
+	u.ResponseThreshold = v.ResponseThreshold
+	u.Signatures = make(encoding.JsonList[*string], len(v.Signatures))
+	for i, x := range v.Signatures {
+		u.Signatures[i] = encoding.ChainToJSON(&x)
+	}
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	v.SignerVersion = u.SignerVersion
+	v.KeyCount = u.KeyCount
+	v.AcceptThreshold = u.AcceptThreshold
+	v.RejectThreshold = u.RejectThreshold
+	v.ResponseThreshold = u.ResponseThreshold
+	v.Signatures = make([][32]byte, len(u.Signatures))
+	for i, x := range u.Signatures {
+		if x, err := encoding.ChainFromJSON(x); err != nil {
+			return fmt.Errorf("error decoding Signatures: %w", err)
+		} else {
+			v.Signatures[i] = *x
+		}
+	}
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	u := struct {
 		Type      SignatureType               `json:"type"`
@@ -24649,6 +24986,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 		Cause     *url.TxID                   `json:"cause,omitempty"`
 		Delegator encoding.JsonList[*url.URL] `json:"delegator,omitempty"`
 		Memo      string                      `json:"memo,omitempty"`
+		Decision  *AuthorityDecision          `json:"decision,omitempty"`
 		ExtraData *string                     `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -24659,6 +24997,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	u.Cause = v.Cause
 	u.Delegator = v.Delegator
 	u.Memo = v.Memo
+	u.Decision = v.Decision
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -24673,6 +25012,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	v.Cause = u.Cause
 	v.Delegator = u.Delegator
 	v.Memo = u.Memo
+	v.Decision = u.Decision
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -26209,6 +26549,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	u.OperatorAcceptThreshold = v.OperatorAcceptThreshold
@@ -26218,6 +26559,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	u.FeeSchedule = v.FeeSchedule
 	u.Limits = v.Limits
 	u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	u.KourouPatch = v.KourouPatch
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26233,6 +26575,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	} else {
 		v.BlockInterval = x
 	}
+	v.KourouPatch = u.KourouPatch
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
