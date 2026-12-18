@@ -12,6 +12,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -179,7 +180,8 @@ func (UpdateKey) Execute(st *StateManager, tx *Delivery) (protocol.TransactionRe
 		return nil, fmt.Errorf("UpdateKey cannot be used to modify the validator key book")
 	}
 
-	// Do not update the key page version, do not reset LastUsedOn
+	// Do not reset LastUsedOn. The page version is changed below once the
+	// network turns on KourouPatch1.
 
 	isInit, initiator, err := st.AuthDelegate.TransactionIsInitiated(st.batch, tx.Transaction)
 	if err != nil {
@@ -219,7 +221,14 @@ func (UpdateKey) Execute(st *StateManager, tx *Delivery) (protocol.TransactionRe
 		return nil, err
 	}
 
-	// Store the update, but do not change the page version
+	// Until the network turns on KourouPatch1 the page version is not changed.
+	// From then on it is, so that a page version identifies the page's keys.
+	// LastUsedOn is never reset.
+	if st.Globals.KourouPatchEnabled(network.KourouPatch1) {
+		page.Version += 1
+	}
+
+	// Store the update
 	err = st.Update(page)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update %v: %v", page.GetUrl(), err)

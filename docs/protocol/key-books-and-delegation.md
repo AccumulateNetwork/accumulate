@@ -99,11 +99,13 @@ if new.Delegate != nil || !preserveDelegate {
 }
 ```
 
-`UpdateKey` also refuses to modify a validator key book, and deliberately does
-not bump the page version or reset `LastUsedOn`. The version matters in practice:
-signatures specify the signer version, so after an `UpdateKey` the page is still
-at its previous version and subsequent signatures must use that number, not an
-incremented one.
+`UpdateKey` also refuses to modify a validator key book, and does not reset
+`LastUsedOn`. Whether it bumps the page version depends on the network:
+
+- Under v2-kourou as released, it does not. After an `UpdateKey` the page is
+  still at its previous version, and later signatures must use that number.
+- Once the network turns on KourouPatch1, it bumps the page version, as
+  `UpdateKeyPage` does. Later signatures must use the new number.
 
 ### Side keys
 
