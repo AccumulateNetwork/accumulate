@@ -19,6 +19,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/indexing"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
@@ -217,12 +218,20 @@ func (block *Block) Close() (execute.BlockState, error) {
 		}
 	}
 
-	// Index the root chain
-	rootIndexIndex, err := addIndexChainEntry(ledger.RootChain().Index(), &protocol.IndexEntry{
+	// Index the root chain. Once KourouPatch1 is on the entry records the
+	// version the block was executed under, so it can be proven after the
+	// ledger moves on.
+	// Active changes only after the block is committed, so this is the version
+	// this block ran under, even if it contains an activation.
+	rootIndexEntry := &protocol.IndexEntry{
 		Source:     uint64(rootChain.Height() - 1),
 		BlockIndex: block.Index,
 		BlockTime:  &block.Time,
-	})
+	}
+	if m.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+		rootIndexEntry.ExecutorVersion = m.globals.Active.ExecutorVersion
+	}
+	rootIndexIndex, err := addIndexChainEntry(ledger.RootChain().Index(), rootIndexEntry)
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("add root index chain entry: %w", err)
 	}

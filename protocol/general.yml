@@ -91,6 +91,11 @@ IndexEntry:
     - name: RootIndexIndex
       description: is the index of the root anchor index chain entry. Only include when indexing the anchor ledger for a major block
       type: uint
+    - name: ExecutorVersion
+      description: is the executor version the block was executed under. Only include when indexing the root anchor chain, once KourouPatch1 is on
+      type: ExecutorVersion
+      marshal-as: enum
+      optional: true
 
 AccumulateDataEntry:
   union: { type: dataEntry }

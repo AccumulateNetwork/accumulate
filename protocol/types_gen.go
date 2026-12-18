@@ -460,7 +460,9 @@ type IndexEntry struct {
 	BlockTime *time.Time `json:"blockTime,omitempty" form:"blockTime" query:"blockTime" validate:"required"`
 	// RootIndexIndex is the index of the root anchor index chain entry. Only include when indexing the anchor ledger for a major block.
 	RootIndexIndex uint64 `json:"rootIndexIndex,omitempty" form:"rootIndexIndex" query:"rootIndexIndex" validate:"required"`
-	extraData      []byte
+	// ExecutorVersion is the executor version the block was executed under. Only include when indexing the root anchor chain, once KourouPatch1 is on.
+	ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty" form:"executorVersion" query:"executorVersion"`
+	extraData       []byte
 }
 
 // InternalSignature is used for internally produced transactions.
@@ -2382,6 +2384,7 @@ func (v *IndexEntry) Copy() *IndexEntry {
 		*u.BlockTime = *v.BlockTime
 	}
 	u.RootIndexIndex = v.RootIndexIndex
+	u.ExecutorVersion = v.ExecutorVersion
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -4995,6 +4998,9 @@ func (v *IndexEntry) Equal(u *IndexEntry) bool {
 		return false
 	}
 	if !(v.RootIndexIndex == u.RootIndexIndex) {
+		return false
+	}
+	if !(v.ExecutorVersion == u.ExecutorVersion) {
 		return false
 	}
 
@@ -9839,6 +9845,7 @@ var fieldNames_IndexEntry = []string{
 	3: "BlockIndex",
 	4: "BlockTime",
 	5: "RootIndexIndex",
+	6: "ExecutorVersion",
 }
 
 func (v *IndexEntry) MarshalBinary() ([]byte, error) {
@@ -9865,6 +9872,9 @@ func (v *IndexEntry) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.RootIndexIndex == 0) {
 		writer.WriteUint(5, v.RootIndexIndex)
+	}
+	if !(v.ExecutorVersion == 0) {
+		writer.WriteEnum(6, v.ExecutorVersion)
 	}
 
 	_, _, err := writer.Reset(fieldNames_IndexEntry)
@@ -17462,6 +17472,9 @@ func (v *IndexEntry) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadUint(5); ok {
 		v.RootIndexIndex = x
 	}
+	if x := new(ExecutorVersion); reader.ReadEnum(6, x) {
+		v.ExecutorVersion = *x
+	}
 
 	seen, err := reader.Reset(fieldNames_IndexEntry)
 	if err != nil {
@@ -21034,6 +21047,7 @@ func init() {
 		encoding.NewTypeField("blockIndex", "uint64"),
 		encoding.NewTypeField("blockTime", "string"),
 		encoding.NewTypeField("rootIndexIndex", "uint64"),
+		encoding.NewTypeField("executorVersion", "string"),
 	}, "IndexEntry", "indexEntry")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
