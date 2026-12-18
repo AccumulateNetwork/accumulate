@@ -235,8 +235,12 @@ func sortUpdates[T interface{ keyHash() [32]byte }](l []T) func(i, j int) bool {
 }
 
 // signatureNamed refuses a signature whose transaction hash or routing
-// location cannot be read without a nil dereference.
+// location cannot be read without a nil dereference. Every delegated or remote
+// wrapper must hold an inner signature (#4660).
 func signatureNamed(sig protocol.Signature, hasTxID bool) error {
+	// A remote signature in a message that names its transaction is routed by
+	// the remote; what it wraps need not name the transaction itself
+	needTxID := true
 	for {
 		switch s := sig.(type) {
 		case nil:
@@ -245,11 +249,11 @@ func signatureNamed(sig protocol.Signature, hasTxID bool) error {
 			sig = s.Signature
 		case *protocol.RemoteSignature:
 			if hasTxID {
-				return nil
+				needTxID = false
 			}
 			sig = s.Signature
 		case *protocol.AuthoritySignature:
-			if s.TxID == nil && (!hasTxID || len(s.Delegator) == 0) {
+			if needTxID && s.TxID == nil && (!hasTxID || len(s.Delegator) == 0) {
 				return errors.BadRequest.With("missing transaction ID")
 			}
 			return nil

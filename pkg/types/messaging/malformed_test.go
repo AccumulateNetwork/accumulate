@@ -56,6 +56,13 @@ func TestNormalize_RefusesMalformedMessages(t *testing.T) {
 		"synthetic credit payment no txid":   &SyntheticMessage{Message: malformedSeq(&CreditPayment{})},
 		"bad synthetic without message":      &BadSyntheticMessage{},
 		"bad synthetic of an empty sequence": &BadSyntheticMessage{Message: malformedSeq(nil)},
+
+		// #4660: a delegated or remote wrapper must hold an inner signature,
+		// including a remote one in a message that names its transaction
+		"delegated without inner":           &SignatureMessage{Signature: &protocol.DelegatedSignature{}},
+		"remote without inner":              &SignatureMessage{Signature: &protocol.RemoteSignature{}},
+		"remote without inner, with txid":   &SignatureMessage{Signature: &protocol.RemoteSignature{Destination: protocol.AccountUrl("foo")}, TxID: protocol.AccountUrl("foo").WithTxID([32]byte{1})},
+		"remote of delegated without inner": &SignatureMessage{Signature: &protocol.RemoteSignature{Destination: protocol.AccountUrl("foo"), Signature: &protocol.DelegatedSignature{}}, TxID: protocol.AccountUrl("foo").WithTxID([32]byte{1})},
 	}
 	for name, msg := range cases {
 		t.Run(name, func(t *testing.T) {
