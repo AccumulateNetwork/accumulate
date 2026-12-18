@@ -18,6 +18,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/values"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -72,21 +73,9 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 	}
 
 	// Run stateless validation checks
-	exec, ok := ctx.Executor.executors[txn.Transaction.Body.Type()]
-	if !ok {
-		return nil, nil
-	}
-
-	st := chain.NewStatelessManager(ctx.Executor.Describe, ctx.GetActiveGlobals(), txn.Transaction, ctx.Executor.logger.With("operation", "Validate"))
-	st.Pretend = true
-
-	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn.Transaction})
+	r, err := x.validateBody(ctx, txn.Transaction)
 	if err != nil {
-		if !errors.Code(err).IsKnownError() {
-			// Assume errors with no code are user errors
-			return nil, errors.BadRequest.Wrap(err)
-		}
-		return nil, errors.UnknownError.Wrap(err)
+		return nil, err
 	}
 	if r == nil {
 		return nil, nil
@@ -95,6 +84,43 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 	s.TxID = txn.ID()
 	s.Result = r
 	return s, nil
+}
+
+// validateBodyInBlock runs validateBody for a transaction in a block, where a
+// panic would halt the node. It turns a panic in the executor's Validate into
+// an error. The error's text depends only on the transaction's type, not on the
+// panic's value or stack, so every node records the same result.
+func (x TransactionMessage) validateBodyInBlock(ctx *MessageContext, txn *protocol.Transaction) (_ protocol.TransactionResult, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		ctx.Executor.logger.Error("Transaction body validation panicked", "type", txn.Body.Type(), "panic", r)
+		err = errors.BadRequest.WithFormat("validating %v panicked", txn.Body.Type())
+	}()
+	return x.validateBody(ctx, txn)
+}
+
+// validateBody runs the stateless checks of the transaction's executor.
+func (TransactionMessage) validateBody(ctx *MessageContext, txn *protocol.Transaction) (protocol.TransactionResult, error) {
+	exec, ok := ctx.Executor.executors[txn.Body.Type()]
+	if !ok {
+		return nil, nil
+	}
+
+	st := chain.NewStatelessManager(ctx.Executor.Describe, ctx.GetActiveGlobals(), txn, ctx.Executor.logger.With("operation", "Validate"))
+	st.Pretend = true
+
+	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn})
+	if err != nil {
+		if !errors.Code(err).IsKnownError() {
+			// Assume errors with no code are user errors
+			return nil, errors.BadRequest.Wrap(err)
+		}
+		return nil, errors.UnknownError.Wrap(err)
+	}
+	return r, nil
 }
 
 func (x TransactionMessage) check(batch *database.Batch, ctx *MessageContext, resolve bool) (*messaging.TransactionMessage, error) {
@@ -239,6 +265,18 @@ func (x TransactionMessage) Process(batch *database.Batch, ctx *MessageContext) 
 	// Process the transaction
 	shouldExecute := ctx.shouldExecuteTransaction()
 	txn, err := x.check(batch, ctx, shouldExecute)
+
+	// Once KourouPatch1 is on, a user transaction in a block passes the same
+	// stateless checks as one submitted, before it is recorded, so a block
+	// cannot record as pending a transaction that could never execute.
+	if err == nil && txn.Transaction.Body.Type().IsUser() &&
+		ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		_, err = x.validateBodyInBlock(ctx, txn.Transaction)
+		if err != nil {
+			err = errors.BadRequest.WithFormat("invalid transaction: %w", err)
+		}
+	}
+
 	if err == nil {
 		// Record the message if it is valid and not remote
 		if txn.Transaction.Body.Type() != protocol.TransactionTypeRemote {
