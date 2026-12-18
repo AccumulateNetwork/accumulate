@@ -117,11 +117,12 @@ func (x BlockAnchor) check(ctx *MessageContext, batch *database.Batch) (*blockAn
 		return nil, errors.InternalError.WithFormat("invalid message type: expected %v, got %v", messaging.MessageTypeBlockAnchor, ctx.message.Type())
 	}
 
-	// A block anchor is authorized either by a validator signature counted
-	// toward the quorum, or by a collection proof under a root of the source
-	// that this node already holds (#4087). The proof form matters for recovery:
-	// a historical quorum can be impossible to re-gather after validator churn,
-	// while the proof depends only on an anchor already received and validated.
+	// A recovered anchor may carry a collection proof (#4087). The proof is
+	// checked. Once the network turns on KourouPatch1 it does not authorize the
+	// anchor: only validator signatures counted toward the quorum do. Until then
+	// a proof under a root this partition already holds stands in for the
+	// quorum (see txnIsReady), as v2-kourou was released, so earlier blocks
+	// replay as they did.
 	if anchor.Proof != nil {
 		if !ctx.GetActiveGlobals().ExecutorVersion.V2KourouEnabled() {
 			return nil, errors.BadRequest.With("anchor collection proofs are not enabled")
@@ -141,7 +142,10 @@ func (x BlockAnchor) check(ctx *MessageContext, batch *database.Batch) (*blockAn
 		}
 	}
 
-	if anchor.Signature == nil && anchor.Proof == nil {
+	// Every anchor carries a validator signature, with or without a proof.
+	// Recording an anchor without one fails on its signer, so no block can
+	// have executed one, and refusing it changes no executed block.
+	if anchor.Signature == nil {
 		return nil, errors.BadRequest.With("missing signature")
 	}
 	if anchor.Anchor == nil {
@@ -222,15 +226,10 @@ func (x BlockAnchor) check(ctx *MessageContext, batch *database.Batch) (*blockAn
 	// it takes some time for changes to propagate, so we'd need an activation
 	// height or something.
 
-	// The signer is still needed to build the context below, but the validator
-	// check only applies when a signature is present — a proof-authorized anchor
-	// carries none.
 	signer := core.AnchorSigner(&ctx.Executor.globals.Active, partition)
-	if anchor.Signature != nil {
-		_, _, ok = signer.EntryByKeyHash(anchor.Signature.GetPublicKeyHash())
-		if !ok {
-			return nil, errors.Unauthorized.WithFormat("key is not an active validator for %s", partition)
-		}
+	_, _, ok = signer.EntryByKeyHash(anchor.Signature.GetPublicKeyHash())
+	if !ok {
+		return nil, errors.Unauthorized.WithFormat("key is not an active validator for %s", partition)
 	}
 
 	// A collection proof must include the anchor transaction in its canonical
@@ -260,11 +259,8 @@ func (x BlockAnchor) check(ctx *MessageContext, batch *database.Batch) (*blockAn
 }
 
 func (x BlockAnchor) checkSignature(ctx *blockAnchorContext) error {
-	// A proof-authorized anchor carries no signature to check. Its
-	// authorization was established by the collection proof, which was
-	// validated and shown to include this anchor before we got here.
 	if ctx.blockAnchor.Signature == nil {
-		return nil
+		return errors.Unauthenticated.With("missing signature")
 	}
 
 	// Recalculate the hash in case the transaction was originally a remote
@@ -294,11 +290,11 @@ func (x BlockAnchor) checkSignature(ctx *blockAnchorContext) error {
 }
 
 func (x BlockAnchor) txnIsReady(batch *database.Batch, ctx *blockAnchorContext) (bool, error) {
-	// A collection proof under a root of the SOURCE that we already hold
-	// authorizes the anchor by itself — no signature quorum (#4087). If we do
-	// not hold that root we fall through to the quorum check rather than
-	// failing, and recovery resubmits once a later anchor extends what we know.
-	if ctx.blockAnchor.Proof != nil {
+	// Until KourouPatch1 is on, a collection proof under a root of the SOURCE
+	// that we already hold authorizes the anchor by itself, with no signature
+	// quorum (#4087). If we do not hold that root we fall through to the quorum
+	// check rather than failing.
+	if ctx.blockAnchor.Proof != nil && !ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
 		held, err := x.proofAnchorIsHeld(batch, ctx)
 		if err != nil {
 			return false, errors.UnknownError.Wrap(err)
@@ -330,6 +326,7 @@ func (x BlockAnchor) txnIsReady(batch *database.Batch, ctx *blockAnchorContext) 
 
 // proofAnchorIsHeld reports whether the collection proof terminates at a root of
 // the source partition that this node already holds and has already validated.
+// It is used only until KourouPatch1 is on.
 //
 // This is what lets recovery work precisely when the network is behind, and it
 // rests on a property of merkle chains rather than anything about anchors:
