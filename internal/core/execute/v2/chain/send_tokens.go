@@ -22,13 +22,24 @@ type SendTokens struct{}
 func (SendTokens) Type() protocol.TransactionType { return protocol.TransactionTypeSendTokens }
 
 func (x SendTokens) Validate(st *StateManager, tx *Delivery) (protocol.TransactionResult, error) {
-	// Validate only runs when a transaction is admitted (CheckTx), never when
-	// it is executed, so it may use the node's clock
-	_, err := x.check(st, tx, time.Now())
+	// Validate is stateless, so it cannot read the block time. Under
+	// KourouPatch1 it also runs during DeliverTx (the body is validated before
+	// the transaction is recorded as pending), so it must not use the node's
+	// clock either: leave the expiration window to Execute, which measures it
+	// from the block time. Before the patch Validate only runs when a
+	// transaction is admitted, and uses the node's clock as it always has.
+	var now *time.Time
+	if !st.Globals.KourouPatchEnabled(network.KourouPatch1) {
+		t := time.Now()
+		now = &t
+	}
+	_, err := x.check(st, tx, now)
 	return nil, err
 }
 
-func (SendTokens) check(st *StateManager, tx *Delivery, now time.Time) (*protocol.SendTokens, error) {
+// check validates the body. If now is nil it skips the hash lock's expiration
+// window, which needs a clock.
+func (SendTokens) check(st *StateManager, tx *Delivery, now *time.Time) (*protocol.SendTokens, error) {
 	body, ok := tx.Transaction.Body.(*protocol.SendTokens)
 	if !ok {
 		return nil, fmt.Errorf("invalid payload: want %T, got %T", new(protocol.SendTokens), tx.Transaction.Body)
@@ -65,14 +76,16 @@ func (SendTokens) check(st *StateManager, tx *Delivery, now time.Time) (*protoco
 		if lock.Expiration == nil {
 			return nil, errors.BadRequest.With("hashlock expiration is required")
 		}
-		until := lock.Expiration.Sub(now)
-		// Minimum 10 minutes in the future
-		if until < 10*time.Minute {
-			return nil, errors.BadRequest.With("hashlock expiration must be at least 10 minutes in the future")
-		}
-		// Maximum 30 days
-		if until > 30*24*time.Hour {
-			return nil, errors.BadRequest.With("hashlock expiration cannot exceed 30 days")
+		if now != nil {
+			until := lock.Expiration.Sub(*now)
+			// Minimum 10 minutes in the future
+			if until < 10*time.Minute {
+				return nil, errors.BadRequest.With("hashlock expiration must be at least 10 minutes in the future")
+			}
+			// Maximum 30 days
+			if until > 30*24*time.Hour {
+				return nil, errors.BadRequest.With("hashlock expiration cannot exceed 30 days")
+			}
 		}
 	}
 
@@ -93,7 +106,7 @@ func (x SendTokens) Execute(st *StateManager, tx *Delivery) (protocol.Transactio
 		now = ledger.Timestamp
 	}
 
-	body, err := x.check(st, tx, now)
+	body, err := x.check(st, tx, &now)
 	if err != nil {
 		return nil, err
 	}
