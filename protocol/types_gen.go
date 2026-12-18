@@ -614,7 +614,9 @@ type NetworkGlobals struct {
 	Limits            *NetworkLimits `json:"limits,omitempty" form:"limits" query:"limits" validate:"required"`
 	// BlockInterval the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration.
 	BlockInterval time.Duration `json:"blockInterval,omitempty" form:"blockInterval" query:"blockInterval" validate:"required"`
-	extraData     []byte
+	// KourouPatch is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level.
+	KourouPatch uint64 `json:"kourouPatch,omitempty" form:"kourouPatch" query:"kourouPatch"`
+	extraData   []byte
 }
 
 type NetworkLimits struct {
@@ -716,8 +718,10 @@ type PartitionSyntheticLedger struct {
 	// Delivered is the maximum sequence number of delivered transactions received from the partition.
 	Delivered uint64 `json:"delivered,omitempty" form:"delivered" query:"delivered" validate:"required"`
 	// Pending is the transaction hashes of transactions received out of order.
-	Pending   []*url.TxID `json:"pending,omitempty" form:"pending" query:"pending" validate:"required"`
-	extraData []byte
+	Pending []*url.TxID `json:"pending,omitempty" form:"pending" query:"pending" validate:"required"`
+	// LastBlockIndex is the source block index of the last anchor executed from the partition. Only set for anchors, once KourouPatch1 is on.
+	LastBlockIndex uint64 `json:"lastBlockIndex,omitempty" form:"lastBlockIndex" query:"lastBlockIndex"`
+	extraData      []byte
 }
 
 type PendingTransactionGCOperation struct {
@@ -2702,6 +2706,7 @@ func (v *NetworkGlobals) Copy() *NetworkGlobals {
 		u.Limits = (v.Limits).Copy()
 	}
 	u.BlockInterval = v.BlockInterval
+	u.KourouPatch = v.KourouPatch
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2879,6 +2884,7 @@ func (v *PartitionSyntheticLedger) Copy() *PartitionSyntheticLedger {
 			u.Pending[i] = v
 		}
 	}
+	u.LastBlockIndex = v.LastBlockIndex
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -5342,6 +5348,9 @@ func (v *NetworkGlobals) Equal(u *NetworkGlobals) bool {
 	if !(v.BlockInterval == u.BlockInterval) {
 		return false
 	}
+	if !(v.KourouPatch == u.KourouPatch) {
+		return false
+	}
 
 	return true
 }
@@ -5527,6 +5536,9 @@ func (v *PartitionSyntheticLedger) Equal(u *PartitionSyntheticLedger) bool {
 		if !((v.Pending[i]).Equal(u.Pending[i])) {
 			return false
 		}
+	}
+	if !(v.LastBlockIndex == u.LastBlockIndex) {
+		return false
 	}
 
 	return true
@@ -10988,6 +11000,7 @@ var fieldNames_NetworkGlobals = []string{
 	5: "FeeSchedule",
 	6: "Limits",
 	7: "BlockInterval",
+	8: "KourouPatch",
 }
 
 func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
@@ -11020,6 +11033,9 @@ func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		writer.WriteDuration(7, v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		writer.WriteUint(8, v.KourouPatch)
 	}
 
 	_, _, err := writer.Reset(fieldNames_NetworkGlobals)
@@ -11661,6 +11677,7 @@ var fieldNames_PartitionSyntheticLedger = []string{
 	3: "Received",
 	4: "Delivered",
 	5: "Pending",
+	6: "LastBlockIndex",
 }
 
 func (v *PartitionSyntheticLedger) MarshalBinary() ([]byte, error) {
@@ -11689,6 +11706,9 @@ func (v *PartitionSyntheticLedger) MarshalBinary() ([]byte, error) {
 		for _, v := range v.Pending {
 			writer.WriteTxid(5, v)
 		}
+	}
+	if !(v.LastBlockIndex == 0) {
+		writer.WriteUint(6, v.LastBlockIndex)
 	}
 
 	_, _, err := writer.Reset(fieldNames_PartitionSyntheticLedger)
@@ -18059,6 +18079,9 @@ func (v *NetworkGlobals) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadDuration(7); ok {
 		v.BlockInterval = x
 	}
+	if x, ok := reader.ReadUint(8); ok {
+		v.KourouPatch = x
+	}
 
 	seen, err := reader.Reset(fieldNames_NetworkGlobals)
 	if err != nil {
@@ -18375,6 +18398,9 @@ func (v *PartitionSyntheticLedger) UnmarshalBinaryFrom(rd io.Reader) error {
 		} else {
 			break
 		}
+	}
+	if x, ok := reader.ReadUint(6); ok {
+		v.LastBlockIndex = x
 	}
 
 	seen, err := reader.Reset(fieldNames_PartitionSyntheticLedger)
@@ -21127,6 +21153,7 @@ func init() {
 		encoding.NewTypeField("feeSchedule", "FeeSchedule"),
 		encoding.NewTypeField("limits", "NetworkLimits"),
 		encoding.NewTypeField("blockInterval", "string"),
+		encoding.NewTypeField("kourouPatch", "uint64"),
 	}, "NetworkGlobals", "networkGlobals")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21188,6 +21215,7 @@ func init() {
 		encoding.NewTypeField("received", "uint64"),
 		encoding.NewTypeField("delivered", "uint64"),
 		encoding.NewTypeField("pending", "string[]"),
+		encoding.NewTypeField("lastBlockIndex", "uint64"),
 	}, "PartitionSyntheticLedger", "partitionSyntheticLedger")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -22933,6 +22961,7 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	if !((v.OperatorAcceptThreshold).Equal(new(Rational))) {
@@ -22955,6 +22984,9 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		u.KourouPatch = v.KourouPatch
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -23054,12 +23086,13 @@ func (v *PartitionSignature) MarshalJSON() ([]byte, error) {
 
 func (v *PartitionSyntheticLedger) MarshalJSON() ([]byte, error) {
 	u := struct {
-		Url       *url.URL                     `json:"url,omitempty"`
-		Produced  uint64                       `json:"produced,omitempty"`
-		Received  uint64                       `json:"received,omitempty"`
-		Delivered uint64                       `json:"delivered,omitempty"`
-		Pending   encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
-		ExtraData *string                      `json:"$epilogue,omitempty"`
+		Url            *url.URL                     `json:"url,omitempty"`
+		Produced       uint64                       `json:"produced,omitempty"`
+		Received       uint64                       `json:"received,omitempty"`
+		Delivered      uint64                       `json:"delivered,omitempty"`
+		Pending        encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
+		LastBlockIndex uint64                       `json:"lastBlockIndex,omitempty"`
+		ExtraData      *string                      `json:"$epilogue,omitempty"`
 	}{}
 	if !(v.Url == nil) {
 		u.Url = v.Url
@@ -23075,6 +23108,9 @@ func (v *PartitionSyntheticLedger) MarshalJSON() ([]byte, error) {
 	}
 	if !(len(v.Pending) == 0) {
 		u.Pending = v.Pending
+	}
+	if !(v.LastBlockIndex == 0) {
+		u.LastBlockIndex = v.LastBlockIndex
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -26209,6 +26245,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	u.OperatorAcceptThreshold = v.OperatorAcceptThreshold
@@ -26218,6 +26255,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	u.FeeSchedule = v.FeeSchedule
 	u.Limits = v.Limits
 	u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	u.KourouPatch = v.KourouPatch
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26233,6 +26271,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	} else {
 		v.BlockInterval = x
 	}
+	v.KourouPatch = u.KourouPatch
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -26371,18 +26410,20 @@ func (v *PartitionSignature) UnmarshalJSON(data []byte) error {
 
 func (v *PartitionSyntheticLedger) UnmarshalJSON(data []byte) error {
 	u := struct {
-		Url       *url.URL                     `json:"url,omitempty"`
-		Produced  uint64                       `json:"produced,omitempty"`
-		Received  uint64                       `json:"received,omitempty"`
-		Delivered uint64                       `json:"delivered,omitempty"`
-		Pending   encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
-		ExtraData *string                      `json:"$epilogue,omitempty"`
+		Url            *url.URL                     `json:"url,omitempty"`
+		Produced       uint64                       `json:"produced,omitempty"`
+		Received       uint64                       `json:"received,omitempty"`
+		Delivered      uint64                       `json:"delivered,omitempty"`
+		Pending        encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
+		LastBlockIndex uint64                       `json:"lastBlockIndex,omitempty"`
+		ExtraData      *string                      `json:"$epilogue,omitempty"`
 	}{}
 	u.Url = v.Url
 	u.Produced = v.Produced
 	u.Received = v.Received
 	u.Delivered = v.Delivered
 	u.Pending = v.Pending
+	u.LastBlockIndex = v.LastBlockIndex
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26392,6 +26433,7 @@ func (v *PartitionSyntheticLedger) UnmarshalJSON(data []byte) error {
 	v.Received = u.Received
 	v.Delivered = u.Delivered
 	v.Pending = u.Pending
+	v.LastBlockIndex = u.LastBlockIndex
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

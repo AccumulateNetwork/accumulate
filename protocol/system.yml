@@ -214,6 +214,10 @@ PartitionSyntheticLedger:
       type: txid
       pointer: true
       repeatable: true
+    - name: LastBlockIndex
+      description: is the source block index of the last anchor executed from the partition. Only set for anchors, once KourouPatch1 is on
+      type: uint
+      optional: true
     # - name: Acknowledged
     #   description: is the maximum sequence number of acknowledged transactions produced for the partition
     #   type: uint
