@@ -278,6 +278,12 @@ func (m *MessageContext) AuthorityDidVote(batch *database.Batch, transaction *pr
 // AuthorityWillVote checks if the authority is ready to vote. MUST NOT MODIFY
 // STATE.
 func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, transaction *protocol.Transaction, authUrl *url.URL) (*chain.AuthVote, error) {
+	return m.authorityWillVoteOn(batch, block, transaction, authUrl, nil)
+}
+
+// authorityWillVoteOn checks if the authority is ready to vote. If route is not
+// nil, only the signatures made for that delegation route are counted.
+func (m *MessageContext) authorityWillVoteOn(batch *database.Batch, block uint64, transaction *protocol.Transaction, authUrl *url.URL, route *[32]byte) (*chain.AuthVote, error) {
 	var authority protocol.Authority
 	err := batch.Account(authUrl).Main().GetAs(&authority)
 	if err != nil {
@@ -285,7 +291,7 @@ func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, 
 	}
 
 	for _, signer := range authority.GetSigners() {
-		ok, vote, err := m.SignerWillVote(batch, block, transaction, signer)
+		ok, vote, err := m.signerWillVoteOn(batch, block, transaction, signer, route)
 		if err != nil {
 			return nil, errors.UnknownError.Wrap(err)
 		}
@@ -299,6 +305,13 @@ func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, 
 
 // SignerWillVote checks if the signer is ready to vote. MUST NOT MODIFY STATE.
 func (m *MessageContext) SignerWillVote(batch *database.Batch, block uint64, transaction *protocol.Transaction, signerUrl *url.URL) (bool, protocol.VoteType, error) {
+	return m.signerWillVoteOn(batch, block, transaction, signerUrl, nil)
+}
+
+// signerWillVoteOn checks if the signer is ready to vote. If route is not nil,
+// only the signatures made for that delegation route are counted. MUST NOT
+// MODIFY STATE.
+func (m *MessageContext) signerWillVoteOn(batch *database.Batch, block uint64, transaction *protocol.Transaction, signerUrl *url.URL, route *[32]byte) (bool, protocol.VoteType, error) {
 	// Load the signer
 	var signer protocol.Signer
 	err := batch.Account(signerUrl).Main().GetAs(&signer)
@@ -340,6 +353,9 @@ func (m *MessageContext) SignerWillVote(batch *database.Batch, block uint64, tra
 		}
 
 		h := entry.PathHash()
+		if route != nil && h != *route {
+			continue
+		}
 		m, ok := pathVoteCount[h]
 		if !ok {
 			m = map[protocol.VoteType]uint64{}
