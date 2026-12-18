@@ -147,6 +147,14 @@ func (s *ConsensusService) ConsensusStatus(ctx context.Context, opts api.Consens
 	// Expose whether the node is catching up to the network
 	res.CatchingUp = status.SyncInfo.CatchingUp
 
+	// The signed header, validator set and results of a block
+	if boolOpt(opts.IncludeLightBlock, false) {
+		err = s.addLightBlock(ctx, res, status, opts.Height)
+		if err != nil {
+			return nil, errors.UnknownError.Wrap(err)
+		}
+	}
+
 	if !boolOpt(opts.IncludePeers, true) {
 		return res, nil
 	}
