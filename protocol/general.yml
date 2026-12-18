@@ -91,6 +91,11 @@ IndexEntry:
     - name: RootIndexIndex
       description: is the index of the root anchor index chain entry. Only include when indexing the anchor ledger for a major block
       type: uint
+    - name: ExecutorVersion
+      description: is the executor version the block was executed under. Only include when indexing the root anchor chain, once KourouPatch1 is on
+      type: ExecutorVersion
+      marshal-as: enum
+      optional: true
 
 AccumulateDataEntry:
   union: { type: dataEntry }
@@ -198,6 +203,10 @@ NetworkGlobals:
     - name: BlockInterval
       type: duration
       description: the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration
+    - name: KourouPatch
+      description: is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level
+      type: uint
+      optional: true
 
 FeeSchedule:
   fields:

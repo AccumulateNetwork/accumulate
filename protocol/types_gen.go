@@ -460,7 +460,9 @@ type IndexEntry struct {
 	BlockTime *time.Time `json:"blockTime,omitempty" form:"blockTime" query:"blockTime" validate:"required"`
 	// RootIndexIndex is the index of the root anchor index chain entry. Only include when indexing the anchor ledger for a major block.
 	RootIndexIndex uint64 `json:"rootIndexIndex,omitempty" form:"rootIndexIndex" query:"rootIndexIndex" validate:"required"`
-	extraData      []byte
+	// ExecutorVersion is the executor version the block was executed under. Only include when indexing the root anchor chain, once KourouPatch1 is on.
+	ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty" form:"executorVersion" query:"executorVersion"`
+	extraData       []byte
 }
 
 // InternalSignature is used for internally produced transactions.
@@ -614,7 +616,9 @@ type NetworkGlobals struct {
 	Limits            *NetworkLimits `json:"limits,omitempty" form:"limits" query:"limits" validate:"required"`
 	// BlockInterval the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration.
 	BlockInterval time.Duration `json:"blockInterval,omitempty" form:"blockInterval" query:"blockInterval" validate:"required"`
-	extraData     []byte
+	// KourouPatch is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level.
+	KourouPatch uint64 `json:"kourouPatch,omitempty" form:"kourouPatch" query:"kourouPatch"`
+	extraData   []byte
 }
 
 type NetworkLimits struct {
@@ -2378,6 +2382,7 @@ func (v *IndexEntry) Copy() *IndexEntry {
 		*u.BlockTime = *v.BlockTime
 	}
 	u.RootIndexIndex = v.RootIndexIndex
+	u.ExecutorVersion = v.ExecutorVersion
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2702,6 +2707,7 @@ func (v *NetworkGlobals) Copy() *NetworkGlobals {
 		u.Limits = (v.Limits).Copy()
 	}
 	u.BlockInterval = v.BlockInterval
+	u.KourouPatch = v.KourouPatch
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -4991,6 +4997,9 @@ func (v *IndexEntry) Equal(u *IndexEntry) bool {
 	if !(v.RootIndexIndex == u.RootIndexIndex) {
 		return false
 	}
+	if !(v.ExecutorVersion == u.ExecutorVersion) {
+		return false
+	}
 
 	return true
 }
@@ -5340,6 +5349,9 @@ func (v *NetworkGlobals) Equal(u *NetworkGlobals) bool {
 		return false
 	}
 	if !(v.BlockInterval == u.BlockInterval) {
+		return false
+	}
+	if !(v.KourouPatch == u.KourouPatch) {
 		return false
 	}
 
@@ -9827,6 +9839,7 @@ var fieldNames_IndexEntry = []string{
 	3: "BlockIndex",
 	4: "BlockTime",
 	5: "RootIndexIndex",
+	6: "ExecutorVersion",
 }
 
 func (v *IndexEntry) MarshalBinary() ([]byte, error) {
@@ -9853,6 +9866,9 @@ func (v *IndexEntry) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.RootIndexIndex == 0) {
 		writer.WriteUint(5, v.RootIndexIndex)
+	}
+	if !(v.ExecutorVersion == 0) {
+		writer.WriteEnum(6, v.ExecutorVersion)
 	}
 
 	_, _, err := writer.Reset(fieldNames_IndexEntry)
@@ -10988,6 +11004,7 @@ var fieldNames_NetworkGlobals = []string{
 	5: "FeeSchedule",
 	6: "Limits",
 	7: "BlockInterval",
+	8: "KourouPatch",
 }
 
 func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
@@ -11020,6 +11037,9 @@ func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		writer.WriteDuration(7, v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		writer.WriteUint(8, v.KourouPatch)
 	}
 
 	_, _, err := writer.Reset(fieldNames_NetworkGlobals)
@@ -17442,6 +17462,9 @@ func (v *IndexEntry) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadUint(5); ok {
 		v.RootIndexIndex = x
 	}
+	if x := new(ExecutorVersion); reader.ReadEnum(6, x) {
+		v.ExecutorVersion = *x
+	}
 
 	seen, err := reader.Reset(fieldNames_IndexEntry)
 	if err != nil {
@@ -18058,6 +18081,9 @@ func (v *NetworkGlobals) UnmarshalBinaryFrom(rd io.Reader) error {
 	}
 	if x, ok := reader.ReadDuration(7); ok {
 		v.BlockInterval = x
+	}
+	if x, ok := reader.ReadUint(8); ok {
+		v.KourouPatch = x
 	}
 
 	seen, err := reader.Reset(fieldNames_NetworkGlobals)
@@ -21008,6 +21034,7 @@ func init() {
 		encoding.NewTypeField("blockIndex", "uint64"),
 		encoding.NewTypeField("blockTime", "string"),
 		encoding.NewTypeField("rootIndexIndex", "uint64"),
+		encoding.NewTypeField("executorVersion", "string"),
 	}, "IndexEntry", "indexEntry")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21127,6 +21154,7 @@ func init() {
 		encoding.NewTypeField("feeSchedule", "FeeSchedule"),
 		encoding.NewTypeField("limits", "NetworkLimits"),
 		encoding.NewTypeField("blockInterval", "string"),
+		encoding.NewTypeField("kourouPatch", "uint64"),
 	}, "NetworkGlobals", "networkGlobals")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -22933,6 +22961,7 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	if !((v.OperatorAcceptThreshold).Equal(new(Rational))) {
@@ -22955,6 +22984,9 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		u.KourouPatch = v.KourouPatch
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -26209,6 +26241,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	u.OperatorAcceptThreshold = v.OperatorAcceptThreshold
@@ -26218,6 +26251,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	u.FeeSchedule = v.FeeSchedule
 	u.Limits = v.Limits
 	u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	u.KourouPatch = v.KourouPatch
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26233,6 +26267,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	} else {
 		v.BlockInterval = x
 	}
+	v.KourouPatch = u.KourouPatch
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
