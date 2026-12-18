@@ -181,6 +181,10 @@ func (m *SyntheticMessage) GetProduced() []*url.TxID    { return []*url.TxID{m.M
 func (m *SignatureRequest) GetProduced() []*url.TxID    { return []*url.TxID{m.TxID} }
 
 func (m *BlockAnchor) GetProduced() []*url.TxID {
+	// An anchor authorized by a collection proof carries no signature (v2-kourou)
+	if m.Signature == nil {
+		return []*url.TxID{m.Anchor.ID()}
+	}
 	id := m.Signature.GetSigner().WithTxID(*(*[32]byte)(m.Signature.Hash()))
 	return []*url.TxID{id, m.Anchor.ID()}
 }
