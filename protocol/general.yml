@@ -198,6 +198,10 @@ NetworkGlobals:
     - name: BlockInterval
       type: duration
       description: the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration
+    - name: KourouPatch
+      description: is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level
+      type: uint
+      optional: true
 
 FeeSchedule:
   fields:

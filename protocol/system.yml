@@ -173,6 +173,11 @@ PartitionAnchor:
     - name: StateTreeAnchor
       description: is the root of the source's state tree (BPT)
       type: hash
+    - name: ExecutorVersion
+      description: is the executor version the source block was executed under, once KourouPatch1 is on
+      type: ExecutorVersion
+      marshal-as: enum
+      optional: true
     # - name: Synthetic
     #   description: lists synthetic transactions produced and received
     #   type: TransactionExchangeLedger
