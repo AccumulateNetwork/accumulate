@@ -382,3 +382,32 @@ AuthoritySignature:
     - name: Memo
       type: string
       optional: true
+    - name: Decision
+      description: records the state of the signer that decided the vote, once KourouPatch1 is on
+      type: AuthorityDecision
+      marshal-as: reference
+      pointer: true
+      optional: true
+
+AuthorityDecision:
+  description: is the state of the signer that decided an authority's vote, when it voted
+  fields:
+    - name: SignerVersion
+      description: is the version of the signer
+      type: uint
+    - name: KeyCount
+      description: is the number of keys of the signer
+      type: uint
+    - name: AcceptThreshold
+      description: is the accept threshold of the signer
+      type: uint
+    - name: RejectThreshold
+      description: is the reject threshold of the signer, if set
+      type: uint
+    - name: ResponseThreshold
+      description: is the response threshold of the signer, if set
+      type: uint
+    - name: Signatures
+      description: are the hashes of the signer's active signatures that were counted
+      type: hash
+      repeatable: true
