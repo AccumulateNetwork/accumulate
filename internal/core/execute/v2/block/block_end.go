@@ -19,6 +19,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/indexing"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
@@ -205,6 +206,17 @@ func (block *Block) Close() (execute.BlockState, error) {
 			if err != nil {
 				return nil, errors.UnknownError.WithFormat("anchor the bpt chain: %w", err)
 			}
+		}
+	}
+
+	// Anchor the outcome chain into the root chain, as the bpt chain is above
+	// and for the same reason: the loop over changed chains skips the ledger,
+	// which owns both. Without the anchor an outcome would be provable only
+	// through the ledger's state hash, and never by a root-chain receipt.
+	if block.Executor.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+		err = anchorOutcomeChain(rootChain, ledger.OutcomeChain(), block.Index)
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("anchor the outcome chain: %w", err)
 		}
 	}
 
@@ -473,6 +485,40 @@ func getMajorHeight(desc execute.DescribeShim, batch *database.Batch) (uint64, e
 	}
 
 	return entry.BlockIndex, nil
+}
+
+// anchorOutcomeChain anchors the outcome chain into the root chain, if it has
+// grown since it was last anchored. Unlike the bpt chain, which gains an entry
+// in every block that changes state, the outcome chain gains one only for a
+// block that executes a transaction, so it is anchored only when it has new
+// entries: the last entry of its index chain says how far the previous anchor
+// reached.
+func anchorOutcomeChain(rootChain *database.Chain, chain *database.Chain2, blockIndex uint64) error {
+	head, err := chain.Head().Get()
+	if err != nil {
+		return errors.UnknownError.WithFormat("load outcome chain head: %w", err)
+	}
+	if head.Count == 0 {
+		return nil
+	}
+
+	index, err := chain.Index().Head().Get()
+	if err != nil {
+		return errors.UnknownError.WithFormat("load outcome index chain head: %w", err)
+	}
+	if index.Count > 0 {
+		last := new(protocol.IndexEntry)
+		err = chain.Index().EntryAs(index.Count-1, last)
+		if err != nil {
+			return errors.UnknownError.WithFormat("load outcome index chain entry %d: %w", index.Count-1, err)
+		}
+		if last.Source == uint64(head.Count-1) {
+			return nil
+		}
+	}
+
+	_, _, err = addChainAnchor(rootChain, chain, blockIndex)
+	return err
 }
 
 // anchorSynthChain anchors the synthetic transaction chain.

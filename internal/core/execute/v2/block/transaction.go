@@ -7,6 +7,7 @@
 package block
 
 import (
+	"crypto/sha256"
 	"fmt"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
@@ -17,6 +18,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/logging"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -565,6 +567,10 @@ func (x *TransactionContext) recordSuccessfulTransaction(batch *database.Batch, 
 	if err != nil {
 		return nil, nil, err
 	}
+	err = x.recordOutcome(batch, status)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// Don't do anything else for Genesis or SystemWriteData
 	typ := delivery.Transaction.Body.Type()
@@ -589,6 +595,39 @@ func (x *TransactionContext) recordSuccessfulTransaction(batch *database.Batch, 
 	return status, state, nil
 }
 
+// recordOutcome adds the outcome of an executed transaction to the outcome
+// chain of the partition's ledger, once the network turns on KourouPatch1, so
+// that the status of a transaction is committed under the state root.
+func (m *MessageContext) recordOutcome(batch *database.Batch, status *protocol.TransactionStatus) error {
+	if !m.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+
+	outcome := &protocol.TransactionOutcome{
+		TxID:       status.TxID,
+		Code:       status.Code,
+		BlockIndex: m.Block.Index,
+	}
+	if status.Result != nil {
+		b, err := status.Result.MarshalBinary()
+		if err != nil {
+			return errors.EncodingError.WithFormat("encode result: %w", err)
+		}
+		outcome.ResultHash = sha256.Sum256(b)
+	}
+	b, err := outcome.MarshalBinary()
+	if err != nil {
+		return errors.EncodingError.WithFormat("encode outcome: %w", err)
+	}
+	h := sha256.Sum256(b)
+
+	err = batch.Account(m.Executor.Describe.Ledger()).OutcomeChain().Inner().AddEntry(h[:], false)
+	if err != nil {
+		return errors.UnknownError.WithFormat("add outcome: %w", err)
+	}
+	return nil
+}
+
 func selectTargetChain(account *database.Account, body protocol.TransactionBody) *database.Chain2 {
 	switch body := body.(type) {
 	case *protocol.WriteData:
@@ -609,6 +648,10 @@ func (x *TransactionContext) recordFailedTransaction(batch *database.Batch, deli
 	status, err := recordTransaction(batch, delivery, state, func(status *protocol.TransactionStatus) {
 		status.Set(failure)
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	err = x.recordOutcome(batch, status)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -775,12 +775,17 @@ func (x ExpiredTransaction) expireLockedDeposit(batch *database.Batch, ctx *Mess
 	}
 
 	// Mark the locked deposit as expired
-	err = batch.Transaction(txHash[:]).Status().Put(&protocol.TransactionStatus{
+	expired := &protocol.TransactionStatus{
 		TxID: msg.TxID,
 		Code: errors.Expired,
-	})
+	}
+	err = batch.Transaction(txHash[:]).Status().Put(expired)
 	if err != nil {
 		return errors.UnknownError.WithFormat("update locked deposit status: %w", err)
+	}
+	err = ctx.recordOutcome(batch, expired)
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
 	}
 
 	// Produce refund synthetic transaction back to sender
