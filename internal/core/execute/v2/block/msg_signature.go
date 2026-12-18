@@ -96,6 +96,18 @@ func (SignatureMessage) check(batch *database.Batch, ctx *MessageContext) (*Sign
 		return nil, errors.BadRequest.WithFormat("cannot sign a %v transaction with a %v message", txn.Body.Type(), sig.Type())
 	}
 
+	// Once KourouPatch1 is on, a signature does not count for a transaction
+	// whose header or body is 64 bytes long, which the transaction message
+	// refuses, so it cannot record such a transaction as pending
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		if txn.HeaderIs64Bytes() {
+			return nil, errors.BadRequest.WithFormat("invalid transaction: header is 64 bytes long")
+		}
+		if txn.BodyIs64Bytes() {
+			return nil, errors.BadRequest.WithFormat("invalid transaction: body is 64 bytes long")
+		}
+	}
+
 	// Use the full transaction ID (since normalization uses unknown.acme)
 	sig.TxID = txn.ID()
 

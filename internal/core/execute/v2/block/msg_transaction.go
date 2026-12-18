@@ -139,6 +139,9 @@ func (x TransactionMessage) check(batch *database.Batch, ctx *MessageContext, re
 	if txn.Transaction.BodyIs64Bytes() {
 		return nil, errors.BadRequest.WithFormat("cannot process transaction: body is 64 bytes long")
 	}
+	if txn.Transaction.HeaderIs64Bytes() && isUserSubmitted(ctx, txn.Transaction) && ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil, errors.BadRequest.WithFormat("cannot process transaction: header is 64 bytes long")
+	}
 
 	isRemote := txn.Transaction.Body.Type() == protocol.TransactionTypeRemote
 	if !isRemote {
@@ -226,6 +229,17 @@ func (x TransactionMessage) check(batch *database.Batch, ctx *MessageContext, re
 	}
 
 	return txn, nil
+}
+
+// isUserSubmitted reports whether the transaction is one a user submitted, as
+// opposed to one the executor built itself. Synthetic, anchor, and system
+// transactions are built by the executor, and their bodies say so. A network
+// update carries a user body (WriteData, UpdateKeyPage, ...) in a transaction
+// the executor builds for a partition account (see NetworkUpdate.processOld),
+// which is executed within the internal network update message, the same test
+// that marks its delivery as internal (see processTransaction).
+func isUserSubmitted(ctx *MessageContext, txn *protocol.Transaction) bool {
+	return txn.Body.Type().IsUser() && !ctx.isWithin(internal.MessageTypeNetworkUpdate)
 }
 
 func (TransactionMessage) checkWrapper(ctx *MessageContext, txn *protocol.Transaction) error {

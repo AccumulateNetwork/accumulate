@@ -30,10 +30,13 @@ func (t *Transaction) GetHash() []byte {
 	return t.hash
 }
 
-// func (t *Transaction) HeaderIs64Bytes() bool {
-// 	t.calcHash()
-// 	return t.header64bytes
-// }
+// HeaderIs64Bytes returns true if the transaction's header is exactly 64 bytes
+// long, in which case the hash of the header could be mistaken for an inner
+// node of a merkle tree.
+func (t *Transaction) HeaderIs64Bytes() bool {
+	t.calcHash()
+	return t.header64bytes
+}
 
 func (t *Transaction) BodyIs64Bytes() bool {
 	t.calcHash()
