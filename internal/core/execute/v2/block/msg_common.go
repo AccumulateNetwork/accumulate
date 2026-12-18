@@ -295,9 +295,22 @@ func (b *bundle) GetSignatureAs(batch *database.Batch, hash [32]byte) (protocol.
 }
 
 func (ctx *MessageContext) recordPending(batch *database.Batch) (*protocol.TransactionStatus, error) {
-	// Store the message
 	msg := ctx.message
 	h := msg.Hash()
+
+	// Once KourouPatch1 is on, a message already delivered stays delivered: it
+	// is not recorded as pending again
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		status, err := batch.Transaction(h[:]).Status().Get()
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("load status: %w", err)
+		}
+		if status.Delivered() {
+			return status, nil
+		}
+	}
+
+	// Store the message
 	err := batch.Message(h).Main().Put(msg)
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("store message: %w", err)
