@@ -15,6 +15,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -197,6 +198,24 @@ func (x BlockAnchor) check(ctx *MessageContext, batch *database.Batch) (*blockAn
 	partition, ok := protocol.ParsePartitionUrl(seq.Source)
 	if !ok {
 		return nil, errors.BadRequest.WithFormat("signature source is not a partition")
+	}
+
+	// The anchor must be the authenticated source's own. The anchor executor
+	// records it under the source its body names, so without this a validator
+	// of one partition could record an anchor as another's (KourouPatch1).
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		body, ok := txn.Body.(protocol.AnchorBody)
+		if !ok {
+			return nil, errors.BadRequest.WithFormat("invalid anchor: %v is not an anchor body", txn.Body.Type())
+		}
+		source := body.GetPartitionAnchor().Source
+		if source == nil {
+			return nil, errors.BadRequest.With("invalid anchor: missing source")
+		}
+		named, ok := protocol.ParsePartitionUrl(source)
+		if !ok || !strings.EqualFold(named, partition) {
+			return nil, errors.Unauthorized.WithFormat("anchor from %v cannot be sent by %v", source, seq.Source)
+		}
 	}
 
 	// TODO: Consider checking the version. However this can get messy because
