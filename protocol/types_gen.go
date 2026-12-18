@@ -614,7 +614,9 @@ type NetworkGlobals struct {
 	Limits            *NetworkLimits `json:"limits,omitempty" form:"limits" query:"limits" validate:"required"`
 	// BlockInterval the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration.
 	BlockInterval time.Duration `json:"blockInterval,omitempty" form:"blockInterval" query:"blockInterval" validate:"required"`
-	extraData     []byte
+	// KourouPatch is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level.
+	KourouPatch uint64 `json:"kourouPatch,omitempty" form:"kourouPatch" query:"kourouPatch"`
+	extraData   []byte
 }
 
 type NetworkLimits struct {
@@ -2702,6 +2704,7 @@ func (v *NetworkGlobals) Copy() *NetworkGlobals {
 		u.Limits = (v.Limits).Copy()
 	}
 	u.BlockInterval = v.BlockInterval
+	u.KourouPatch = v.KourouPatch
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -5340,6 +5343,9 @@ func (v *NetworkGlobals) Equal(u *NetworkGlobals) bool {
 		return false
 	}
 	if !(v.BlockInterval == u.BlockInterval) {
+		return false
+	}
+	if !(v.KourouPatch == u.KourouPatch) {
 		return false
 	}
 
@@ -10988,6 +10994,7 @@ var fieldNames_NetworkGlobals = []string{
 	5: "FeeSchedule",
 	6: "Limits",
 	7: "BlockInterval",
+	8: "KourouPatch",
 }
 
 func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
@@ -11020,6 +11027,9 @@ func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		writer.WriteDuration(7, v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		writer.WriteUint(8, v.KourouPatch)
 	}
 
 	_, _, err := writer.Reset(fieldNames_NetworkGlobals)
@@ -18059,6 +18069,9 @@ func (v *NetworkGlobals) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadDuration(7); ok {
 		v.BlockInterval = x
 	}
+	if x, ok := reader.ReadUint(8); ok {
+		v.KourouPatch = x
+	}
 
 	seen, err := reader.Reset(fieldNames_NetworkGlobals)
 	if err != nil {
@@ -21127,6 +21140,7 @@ func init() {
 		encoding.NewTypeField("feeSchedule", "FeeSchedule"),
 		encoding.NewTypeField("limits", "NetworkLimits"),
 		encoding.NewTypeField("blockInterval", "string"),
+		encoding.NewTypeField("kourouPatch", "uint64"),
 	}, "NetworkGlobals", "networkGlobals")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -22933,6 +22947,7 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	if !((v.OperatorAcceptThreshold).Equal(new(Rational))) {
@@ -22955,6 +22970,9 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		u.KourouPatch = v.KourouPatch
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -26209,6 +26227,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	u.OperatorAcceptThreshold = v.OperatorAcceptThreshold
@@ -26218,6 +26237,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	u.FeeSchedule = v.FeeSchedule
 	u.Limits = v.Limits
 	u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	u.KourouPatch = v.KourouPatch
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26233,6 +26253,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	} else {
 		v.BlockInterval = x
 	}
+	v.KourouPatch = u.KourouPatch
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
