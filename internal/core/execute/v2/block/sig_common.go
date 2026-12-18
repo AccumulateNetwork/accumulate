@@ -11,6 +11,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -28,7 +29,7 @@ func (s *SignatureContext) Type() protocol.SignatureType { return s.signature.Ty
 // signature set.
 func (s *SignatureContext) maybeSendAuthoritySignature(batch *database.Batch, authSig *protocol.AuthoritySignature) error {
 	// Check if the authority is ready to vote
-	vote, err := s.authorityWillVote(batch, authSig.Authority)
+	vote, err := s.authorityWillVote(batch, authSig.Authority, authSig.Delegator)
 	if err != nil {
 		return errors.UnknownError.Wrap(err)
 	}
@@ -196,7 +197,11 @@ func (s *SignatureContext) getAuthority() *url.URL {
 	}
 }
 
-func (s *SignatureContext) authorityWillVote(batch *database.Batch, authority *url.URL) (*chain.AuthVote, error) {
+// authorityWillVote checks if the authority is ready to vote for the given
+// delegation route. Once the network turns on KourouPatch1, a page's vote for a
+// route is decided by the signatures made for that route only. Until then it
+// is decided by the first route that has decided, in no fixed order.
+func (s *SignatureContext) authorityWillVote(batch *database.Batch, authority *url.URL, delegators []*url.URL) (*chain.AuthVote, error) {
 	// Delegate to the transaction executor?
 	val, ok := getValidator[chain.AuthorityValidator](s.Executor, s.transaction.Body.Type())
 	if ok {
@@ -209,7 +214,12 @@ func (s *SignatureContext) authorityWillVote(batch *database.Batch, authority *u
 		}
 	}
 
-	vote, err := s.AuthorityWillVote(batch, s.Block.Index, s.transaction, authority)
+	var route *[32]byte
+	if s.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		h := (&database.SignatureSetEntry{Path: delegators}).PathHash()
+		route = &h
+	}
+	vote, err := s.authorityWillVoteOn(batch, s.Block.Index, s.transaction, authority, route)
 	return vote, errors.UnknownError.Wrap(err)
 }
 
