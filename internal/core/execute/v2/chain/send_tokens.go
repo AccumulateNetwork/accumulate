@@ -13,6 +13,7 @@ import (
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/indexing"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
@@ -21,11 +22,13 @@ type SendTokens struct{}
 func (SendTokens) Type() protocol.TransactionType { return protocol.TransactionTypeSendTokens }
 
 func (x SendTokens) Validate(st *StateManager, tx *Delivery) (protocol.TransactionResult, error) {
-	_, err := x.check(st, tx)
+	// Validate only runs when a transaction is admitted (CheckTx), never when
+	// it is executed, so it may use the node's clock
+	_, err := x.check(st, tx, time.Now())
 	return nil, err
 }
 
-func (SendTokens) check(st *StateManager, tx *Delivery) (*protocol.SendTokens, error) {
+func (SendTokens) check(st *StateManager, tx *Delivery, now time.Time) (*protocol.SendTokens, error) {
 	body, ok := tx.Transaction.Body.(*protocol.SendTokens)
 	if !ok {
 		return nil, fmt.Errorf("invalid payload: want %T, got %T", new(protocol.SendTokens), tx.Transaction.Body)
@@ -62,12 +65,13 @@ func (SendTokens) check(st *StateManager, tx *Delivery) (*protocol.SendTokens, e
 		if lock.Expiration == nil {
 			return nil, errors.BadRequest.With("hashlock expiration is required")
 		}
+		until := lock.Expiration.Sub(now)
 		// Minimum 10 minutes in the future
-		if time.Until(*lock.Expiration) < 10*time.Minute {
+		if until < 10*time.Minute {
 			return nil, errors.BadRequest.With("hashlock expiration must be at least 10 minutes in the future")
 		}
 		// Maximum 30 days
-		if time.Until(*lock.Expiration) > 30*24*time.Hour {
+		if until > 30*24*time.Hour {
 			return nil, errors.BadRequest.With("hashlock expiration cannot exceed 30 days")
 		}
 	}
@@ -76,7 +80,20 @@ func (SendTokens) check(st *StateManager, tx *Delivery) (*protocol.SendTokens, e
 }
 
 func (x SendTokens) Execute(st *StateManager, tx *Delivery) (protocol.TransactionResult, error) {
-	body, err := x.check(st, tx)
+	// Once the network turns on KourouPatch1, check the hash lock's expiration
+	// against the block time, so every node gets the same answer. Until then
+	// the node's clock is used, as before.
+	now := time.Now()
+	if tx.Transaction.Header.HashLock != nil && st.Globals.KourouPatchEnabled(network.KourouPatch1) {
+		var ledger *protocol.SystemLedger
+		err := st.LoadUrlAs(st.NodeUrl(protocol.Ledger), &ledger)
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("load system ledger: %w", err)
+		}
+		now = ledger.Timestamp
+	}
+
+	body, err := x.check(st, tx, now)
 	if err != nil {
 		return nil, err
 	}
