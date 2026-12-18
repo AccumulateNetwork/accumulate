@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"log/slog"
 
+	"gitlab.com/accumulatenetwork/accumulate/internal/core"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/internal"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
@@ -821,8 +822,31 @@ func (x ExpiredTransaction) expireLockedDeposit(batch *database.Batch, ctx *Mess
 		return errors.UnknownError.WithFormat("load locked deposit status: %w", err)
 	}
 
-	// If the transaction was already delivered (released), skip it
-	if status != nil && status.Code == errors.Delivered {
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		// Once the network turns on KourouPatch1, refund a locked deposit that
+		// was delivered and not released. One that failed was refunded when it
+		// failed, and one that was released was paid to the recipient.
+		if status == nil || status.Code != errors.Delivered {
+			return nil
+		}
+		if r, ok := status.Result.(*protocol.SyntheticLockedDepositResult); ok && r.ReleaseTxID != nil {
+			return nil
+		}
+
+		// The expiry event is scheduled no more than PendingMajorBlocks major
+		// blocks out, which can be before the deposit's expiration. Until the
+		// block time passes the expiration the deposit can still be released,
+		// so do not refund it yet: schedule another check instead. This uses
+		// the same clock and comparison as ReleaseLockedOperation.
+		expired, err := lockedDepositHasExpired(batch, ctx, body)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+		if !expired {
+			return rescheduleLockedDepositExpiry(batch, ctx, msg.TxID, body)
+		}
+	} else if status != nil && status.Code == errors.Delivered {
+		// If the transaction was already delivered (released), skip it
 		return nil
 	}
 
@@ -851,6 +875,69 @@ func (x ExpiredTransaction) expireLockedDeposit(batch *database.Batch, ctx *Mess
 	}
 
 	ctx.State.MergeTransaction(state)
+
+	// Once the network turns on KourouPatch1, send the refund. Until then it
+	// is not sent.
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		err = TransactionMessage{}.postProcess(batch, ctx.txnWith(txn.Transaction), state, true)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+	}
+	return nil
+}
+
+// lockedDepositHasExpired returns true if the block time, as recorded in the
+// system ledger, is past the locked deposit's expiration.
+func lockedDepositHasExpired(batch *database.Batch, ctx *MessageContext, body *protocol.SyntheticLockedDeposit) (bool, error) {
+	if body.Expiration == nil {
+		return true, nil
+	}
+	var ledger *protocol.SystemLedger
+	err := batch.Account(ctx.Executor.Describe.Ledger()).Main().GetAs(&ledger)
+	if err != nil {
+		return false, errors.UnknownError.WithFormat("load system ledger: %w", err)
+	}
+	return ledger.Timestamp.After(*body.Expiration), nil
+}
+
+// rescheduleLockedDepositExpiry schedules another expiry check for a locked
+// deposit that has not yet expired. It is scheduled for the major block in
+// which the expiration falls, but no more than PendingMajorBlocks major blocks
+// out; if that is still too early it will be rescheduled again. It is always
+// scheduled for a later major block than the current one.
+func rescheduleLockedDepositExpiry(batch *database.Batch, ctx *MessageContext, id *url.TxID, body *protocol.SyntheticLockedDeposit) error {
+	var anchorLedger *protocol.AnchorLedger
+	err := batch.Account(ctx.Executor.Describe.AnchorPool()).Main().GetAs(&anchorLedger)
+	if err != nil {
+		return errors.UnknownError.WithFormat("load anchor ledger: %w", err)
+	}
+
+	globals := ctx.GetActiveGlobals().Globals
+	max := globals.Limits.PendingMajorBlocks
+	if max == 0 {
+		max = 14
+	}
+
+	var count uint64 = 1
+	schedule, err := core.Cron.Parse(globals.MajorBlockSchedule)
+	if err == nil {
+		now := anchorLedger.MajorBlockTime
+		for count < max && body.Expiration.After(schedule.Next(now)) {
+			now = schedule.Next(now)
+			count++
+		}
+	}
+
+	major := anchorLedger.MajorBlockIndex + count
+	if current, _, ok := ctx.Block.didOpenMajorBlock(); ok && major <= current {
+		major = current + 1
+	}
+
+	err = batch.Account(ctx.Executor.Describe.Ledger()).Events().Major().Pending(major).Add(id)
+	if err != nil {
+		return errors.UnknownError.WithFormat("reschedule locked deposit expiry: %w", err)
+	}
 	return nil
 }
 
