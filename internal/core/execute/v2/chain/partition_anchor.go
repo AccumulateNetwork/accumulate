@@ -11,6 +11,7 @@ import (
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/logging"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
@@ -70,6 +71,22 @@ func (x PartitionAnchor) Execute(st *StateManager, tx *Delivery) (protocol.Trans
 	name, ok := protocol.ParsePartitionUrl(body.Source)
 	if !ok {
 		return nil, fmt.Errorf("invalid source: not a BVN or the DN")
+	}
+
+	// A partition anchors each block once, in order, so the block index of its
+	// anchors must increase. The sequence number orders anchors but says
+	// nothing about the block each is for (KourouPatch1). Until the patch is
+	// on the index is not recorded, so the first anchor after it is accepted.
+	if st.Globals.KourouPatchEnabled(network.KourouPatch1) {
+		source := ledger.Partition(protocol.PartitionUrl(name))
+		if source.LastBlockIndex > 0 && body.MinorBlockIndex <= source.LastBlockIndex {
+			return nil, errors.BadRequest.WithFormat("anchor from %v is for block %d, not after block %d already received", body.Source, body.MinorBlockIndex, source.LastBlockIndex)
+		}
+		source.LastBlockIndex = body.MinorBlockIndex
+		err = st.Update(ledger)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Return ACME burnt by buying credits to the supply - but only if the
