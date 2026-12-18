@@ -671,6 +671,8 @@ type PartitionAnchor struct {
 	RootChainAnchor [32]byte `json:"rootChainAnchor,omitempty" form:"rootChainAnchor" query:"rootChainAnchor" validate:"required"`
 	// StateTreeAnchor is the root of the source's state tree (BPT).
 	StateTreeAnchor [32]byte `json:"stateTreeAnchor,omitempty" form:"stateTreeAnchor" query:"stateTreeAnchor" validate:"required"`
+	// ExecutorVersion is the executor version the source block was executed under, once KourouPatch1 is on.
+	ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty" form:"executorVersion" query:"executorVersion"`
 	extraData       []byte
 }
 
@@ -2791,6 +2793,7 @@ func (v *PartitionAnchor) Copy() *PartitionAnchor {
 	u.RootChainIndex = v.RootChainIndex
 	u.RootChainAnchor = v.RootChainAnchor
 	u.StateTreeAnchor = v.StateTreeAnchor
+	u.ExecutorVersion = v.ExecutorVersion
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -5441,6 +5444,9 @@ func (v *PartitionAnchor) Equal(u *PartitionAnchor) bool {
 		return false
 	}
 	if !(v.StateTreeAnchor == u.StateTreeAnchor) {
+		return false
+	}
+	if !(v.ExecutorVersion == u.ExecutorVersion) {
 		return false
 	}
 
@@ -11344,6 +11350,7 @@ var fieldNames_PartitionAnchor = []string{
 	4: "RootChainIndex",
 	5: "RootChainAnchor",
 	6: "StateTreeAnchor",
+	7: "ExecutorVersion",
 }
 
 func (v *PartitionAnchor) MarshalBinary() ([]byte, error) {
@@ -11373,6 +11380,9 @@ func (v *PartitionAnchor) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.StateTreeAnchor == ([32]byte{})) {
 		writer.WriteHash(6, &v.StateTreeAnchor)
+	}
+	if !(v.ExecutorVersion == 0) {
+		writer.WriteEnum(7, v.ExecutorVersion)
 	}
 
 	_, _, err := writer.Reset(fieldNames_PartitionAnchor)
@@ -18251,6 +18261,9 @@ func (v *PartitionAnchor) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadHash(6); ok {
 		v.StateTreeAnchor = *x
 	}
+	if x := new(ExecutorVersion); reader.ReadEnum(7, x) {
+		v.ExecutorVersion = *x
+	}
 
 	seen, err := reader.Reset(fieldNames_PartitionAnchor)
 	if err != nil {
@@ -20847,6 +20860,7 @@ func init() {
 		encoding.NewTypeField("rootChainIndex", "uint64"),
 		encoding.NewTypeField("rootChainAnchor", "bytes32"),
 		encoding.NewTypeField("stateTreeAnchor", "bytes32"),
+		encoding.NewTypeField("executorVersion", "string"),
 		encoding.NewTypeField("acmeBurnt", "uint256"),
 	}, "BlockValidatorAnchor", "blockValidatorAnchor")
 
@@ -20944,6 +20958,7 @@ func init() {
 		encoding.NewTypeField("rootChainIndex", "uint64"),
 		encoding.NewTypeField("rootChainAnchor", "bytes32"),
 		encoding.NewTypeField("stateTreeAnchor", "bytes32"),
+		encoding.NewTypeField("executorVersion", "string"),
 		encoding.NewTypeField("updates", "NetworkAccountUpdate[]"),
 		encoding.NewTypeField("receipts", "PartitionAnchorReceipt[]"),
 		encoding.NewTypeField("makeMajorBlock", "uint64"),
@@ -21198,6 +21213,7 @@ func init() {
 		encoding.NewTypeField("rootChainIndex", "uint64"),
 		encoding.NewTypeField("rootChainAnchor", "bytes32"),
 		encoding.NewTypeField("stateTreeAnchor", "bytes32"),
+		encoding.NewTypeField("executorVersion", "string"),
 	}, "PartitionAnchor", "partitionAnchor")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -22034,6 +22050,7 @@ func (v *BlockValidatorAnchor) MarshalJSON() ([]byte, error) {
 		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
 		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
 		AcmeBurnt       *string         `json:"acmeBurnt,omitempty"`
 		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
@@ -22055,6 +22072,9 @@ func (v *BlockValidatorAnchor) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.PartitionAnchor.StateTreeAnchor == ([32]byte{})) {
 		u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	}
+	if !(v.PartitionAnchor.ExecutorVersion == 0) {
+		u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	}
 	if !((v.AcmeBurnt).Cmp(new(big.Int)) == 0) {
 		u.AcmeBurnt = encoding.BigintToJSON(&v.AcmeBurnt)
@@ -22306,6 +22326,7 @@ func (v *DirectoryAnchor) MarshalJSON() ([]byte, error) {
 		RootChainIndex     uint64                                     `json:"rootChainIndex,omitempty"`
 		RootChainAnchor    *string                                    `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor    *string                                    `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion    ExecutorVersion                            `json:"executorVersion,omitempty"`
 		Updates            encoding.JsonList[NetworkAccountUpdate]    `json:"updates,omitempty"`
 		Receipts           encoding.JsonList[*PartitionAnchorReceipt] `json:"receipts,omitempty"`
 		MakeMajorBlock     uint64                                     `json:"makeMajorBlock,omitempty"`
@@ -22330,6 +22351,9 @@ func (v *DirectoryAnchor) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.PartitionAnchor.StateTreeAnchor == ([32]byte{})) {
 		u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	}
+	if !(v.PartitionAnchor.ExecutorVersion == 0) {
+		u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	}
 	if !(len(v.Updates) == 0) {
 		u.Updates = v.Updates
@@ -23042,13 +23066,14 @@ func (v *Object) MarshalJSON() ([]byte, error) {
 
 func (v *PartitionAnchor) MarshalJSON() ([]byte, error) {
 	u := struct {
-		Source          *url.URL `json:"source,omitempty"`
-		MajorBlockIndex uint64   `json:"majorBlockIndex,omitempty"`
-		MinorBlockIndex uint64   `json:"minorBlockIndex,omitempty"`
-		RootChainIndex  uint64   `json:"rootChainIndex,omitempty"`
-		RootChainAnchor *string  `json:"rootChainAnchor,omitempty"`
-		StateTreeAnchor *string  `json:"stateTreeAnchor,omitempty"`
-		ExtraData       *string  `json:"$epilogue,omitempty"`
+		Source          *url.URL        `json:"source,omitempty"`
+		MajorBlockIndex uint64          `json:"majorBlockIndex,omitempty"`
+		MinorBlockIndex uint64          `json:"minorBlockIndex,omitempty"`
+		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
+		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
+		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
+		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
 	if !(v.Source == nil) {
 		u.Source = v.Source
@@ -23067,6 +23092,9 @@ func (v *PartitionAnchor) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.StateTreeAnchor == ([32]byte{})) {
 		u.StateTreeAnchor = encoding.ChainToJSON(&v.StateTreeAnchor)
+	}
+	if !(v.ExecutorVersion == 0) {
+		u.ExecutorVersion = v.ExecutorVersion
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -24897,6 +24925,7 @@ func (v *BlockValidatorAnchor) UnmarshalJSON(data []byte) error {
 		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
 		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
 		AcmeBurnt       *string         `json:"acmeBurnt,omitempty"`
 		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
@@ -24907,6 +24936,7 @@ func (v *BlockValidatorAnchor) UnmarshalJSON(data []byte) error {
 	u.RootChainIndex = v.PartitionAnchor.RootChainIndex
 	u.RootChainAnchor = encoding.ChainToJSON(&v.PartitionAnchor.RootChainAnchor)
 	u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	u.AcmeBurnt = encoding.BigintToJSON(&v.AcmeBurnt)
 	err := json.Unmarshal(data, &u)
 	if err != nil {
@@ -24929,6 +24959,7 @@ func (v *BlockValidatorAnchor) UnmarshalJSON(data []byte) error {
 	} else {
 		v.PartitionAnchor.StateTreeAnchor = *x
 	}
+	v.PartitionAnchor.ExecutorVersion = u.ExecutorVersion
 	if x, err := encoding.BigintFromJSON(u.AcmeBurnt); err != nil {
 		return fmt.Errorf("error decoding AcmeBurnt: %w", err)
 	} else {
@@ -25300,6 +25331,7 @@ func (v *DirectoryAnchor) UnmarshalJSON(data []byte) error {
 		RootChainIndex     uint64                                     `json:"rootChainIndex,omitempty"`
 		RootChainAnchor    *string                                    `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor    *string                                    `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion    ExecutorVersion                            `json:"executorVersion,omitempty"`
 		Updates            encoding.JsonList[NetworkAccountUpdate]    `json:"updates,omitempty"`
 		Receipts           encoding.JsonList[*PartitionAnchorReceipt] `json:"receipts,omitempty"`
 		MakeMajorBlock     uint64                                     `json:"makeMajorBlock,omitempty"`
@@ -25313,6 +25345,7 @@ func (v *DirectoryAnchor) UnmarshalJSON(data []byte) error {
 	u.RootChainIndex = v.PartitionAnchor.RootChainIndex
 	u.RootChainAnchor = encoding.ChainToJSON(&v.PartitionAnchor.RootChainAnchor)
 	u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	u.Updates = v.Updates
 	u.Receipts = v.Receipts
 	u.MakeMajorBlock = v.MakeMajorBlock
@@ -25338,6 +25371,7 @@ func (v *DirectoryAnchor) UnmarshalJSON(data []byte) error {
 	} else {
 		v.PartitionAnchor.StateTreeAnchor = *x
 	}
+	v.PartitionAnchor.ExecutorVersion = u.ExecutorVersion
 	v.Updates = u.Updates
 	v.Receipts = u.Receipts
 	v.MakeMajorBlock = u.MakeMajorBlock
@@ -26347,13 +26381,14 @@ func (v *Object) UnmarshalJSON(data []byte) error {
 
 func (v *PartitionAnchor) UnmarshalJSON(data []byte) error {
 	u := struct {
-		Source          *url.URL `json:"source,omitempty"`
-		MajorBlockIndex uint64   `json:"majorBlockIndex,omitempty"`
-		MinorBlockIndex uint64   `json:"minorBlockIndex,omitempty"`
-		RootChainIndex  uint64   `json:"rootChainIndex,omitempty"`
-		RootChainAnchor *string  `json:"rootChainAnchor,omitempty"`
-		StateTreeAnchor *string  `json:"stateTreeAnchor,omitempty"`
-		ExtraData       *string  `json:"$epilogue,omitempty"`
+		Source          *url.URL        `json:"source,omitempty"`
+		MajorBlockIndex uint64          `json:"majorBlockIndex,omitempty"`
+		MinorBlockIndex uint64          `json:"minorBlockIndex,omitempty"`
+		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
+		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
+		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
+		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
 	u.Source = v.Source
 	u.MajorBlockIndex = v.MajorBlockIndex
@@ -26361,6 +26396,7 @@ func (v *PartitionAnchor) UnmarshalJSON(data []byte) error {
 	u.RootChainIndex = v.RootChainIndex
 	u.RootChainAnchor = encoding.ChainToJSON(&v.RootChainAnchor)
 	u.StateTreeAnchor = encoding.ChainToJSON(&v.StateTreeAnchor)
+	u.ExecutorVersion = v.ExecutorVersion
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26379,6 +26415,7 @@ func (v *PartitionAnchor) UnmarshalJSON(data []byte) error {
 	} else {
 		v.StateTreeAnchor = *x
 	}
+	v.ExecutorVersion = u.ExecutorVersion
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

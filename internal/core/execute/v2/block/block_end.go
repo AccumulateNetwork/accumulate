@@ -636,6 +636,7 @@ func (x *Executor) buildDirectoryAnchor(block *Block, systemLedger *protocol.Sys
 	anchor.Source = x.Describe.NodeUrl()
 	anchor.MinorBlockIndex = block.Index
 	anchor.MajorBlockIndex = block.State.MakeMajorBlock
+	anchor.ExecutorVersion = x.anchorExecutorVersion()
 
 	if !x.globals.Active.BvnExecutorVersion().V2VandenbergEnabled() {
 		anchor.Updates = systemLedger.PendingUpdates
@@ -791,6 +792,17 @@ func (b *Block) produceBlockMessages() error {
 	return nil
 }
 
+// anchorExecutorVersion returns the executor version an anchor records: once
+// KourouPatch1 is on, the version the block ran under, which is still the
+// active version when the anchor is built, since the pending version takes
+// effect only after the block is committed. Until then it records none.
+func (x *Executor) anchorExecutorVersion() protocol.ExecutorVersion {
+	if !x.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+		return 0
+	}
+	return x.globals.Active.ExecutorVersion
+}
+
 func (x *Executor) buildPartitionAnchor(block *Block, ledger *protocol.SystemLedger) (*protocol.BlockValidatorAnchor, error) {
 	// Do not populate the root chain index, root chain anchor, or state tree
 	// anchor. Those cannot be populated until the block is complete, thus they
@@ -799,6 +811,7 @@ func (x *Executor) buildPartitionAnchor(block *Block, ledger *protocol.SystemLed
 	anchor.Source = x.Describe.NodeUrl()
 	anchor.MinorBlockIndex = block.Index
 	anchor.MajorBlockIndex = block.State.MakeMajorBlock
+	anchor.ExecutorVersion = x.anchorExecutorVersion()
 
 	if !x.globals.Active.ExecutorVersion.V2VandenbergEnabled() {
 		anchor.AcmeBurnt = ledger.AcmeBurnt
