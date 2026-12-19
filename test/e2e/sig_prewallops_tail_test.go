@@ -31,7 +31,8 @@ import (
 )
 
 // preWallopsTailGolden is the outcome of TestPreWallopsWireTails at
-// V2Starbase, recorded at d1b91dfc5 with the same test file.
+// V2Starbase, recorded at 7541d2bc2 (ML-DSA-87 merged with main, before
+// AIP-058) with the same test file.
 const preWallopsTailGolden = `
 key book : submit="" ok ok status=delivered
   delegate=acc://alice.acme/book
@@ -57,16 +58,16 @@ key book 0301: submit="" ok ok status=delivered
   delegate=acc://alice.acme/book
 burn: submit="" ok ok status=delivered
 authority signature : submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 0905: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 097f: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 09: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 098100: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
-authority signature 0a01: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
+authority signature 0a05: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
+authority signature 0a7f: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
+authority signature 0a: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
+authority signature 0a8100: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
+authority signature 0b01: submit="unknownError: envelope(1/badRequest) a non-synthetic message cannot carry a authority signature;"
 `
 
 // AIP-058 section 12: at V2Starbase, envelopes that carry a key book or an
-// authority signature with data after the fields that d1b91dfc5 decodes give
-// the results recorded at d1b91dfc5, through the ABCI layer (which encodes and
+// authority signature with data after the fields that 7541d2bc2 decodes give
+// the results recorded at 7541d2bc2, through the ABCI layer (which encodes and
 // decodes each envelope). The key book cases are SetLiteAccountDelegate
 // transactions for a local delegate whose proof holds the key book followed by
 // the data, with the receipt's start and anchor set to the hash of those bytes
@@ -148,7 +149,7 @@ func TestPreWallopsWireTails(t *testing.T) {
 		Cause:     txn.Transaction[0].ID(),
 	}).MarshalBinary()
 	require.NoError(t, err)
-	for _, tail := range []string{"", "0905", "097f", "09", "098100", "0a01"} {
+	for _, tail := range []string{"", "0a05", "0a7f", "0a", "0a8100", "0b01"} {
 		b, err := hex.DecodeString(tail)
 		require.NoError(t, err)
 		sig := new(AuthoritySignature)

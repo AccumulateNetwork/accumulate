@@ -119,7 +119,10 @@ func (TransactionMessage) validateBody(ctx *MessageContext, txn *protocol.Transa
 	st := chain.NewStatelessManager(ctx.Executor.Describe, ctx.GetActiveGlobals(), txn, ctx.Executor.logger.With("operation", "Validate"))
 	st.Pretend = true
 
-	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn})
+	// A body a network update replays is internal here as it is when it is
+	// executed (see processTransaction), so the checks the executor makes
+	// only for a submitted transaction do not refuse it
+	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn, Internal: ctx.isWithin(internal.MessageTypeNetworkUpdate)})
 	if err != nil {
 		if !errors.Code(err).IsKnownError() {
 			// Assume errors with no code are user errors
