@@ -136,15 +136,16 @@ func TestDelegate_UpdateKeyAddsSideKeyPreservingDelegate(t *testing.T) {
 	require.True(t, ok, "the entry must also carry the side key")
 	require.Equal(t, idx, sideIdx, "the side key must be on the delegated entry itself")
 
-	// UpdateKey deliberately does not bump the page version
-	require.Equal(t, uint64(1), page.Version, "UpdateKey must not bump the page version")
+	// UpdateKey bumps the page version once KourouPatch1 is on, as it is at
+	// the latest version (TestUpdateKeyChangesPageVersion)
+	require.Equal(t, uint64(2), page.Version, "UpdateKey bumps the page version")
 
 	// And the side key can now sign directly for alice's page
 	st2 := sim.BuildAndSubmitTxnSuccessfully(
 		build.Transaction().
 			For(alice).
 			CreateDataAccount(alice, "data").
-			SignWith(alice, "book", "1").Version(1).Timestamp(&timestamp).PrivateKey(sideKey))
+			SignWith(alice, "book", "1").Version(page.Version).Timestamp(&timestamp).PrivateKey(sideKey))
 	sim.StepUntil(Txn(st2.TxID).Completes())
 }
 
