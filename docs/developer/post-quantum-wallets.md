@@ -886,6 +886,10 @@ the vote shows only one family and the policy transaction fails.
 - `requiredFamilies`: a page votes accept (or reject) only when its threshold
   is met and the counted signatures include every required family. Thresholds
   keep their meaning.
+- Votes are counted per delegation route (from `v2-starbase`): signatures
+  that reach a page directly and signatures that reach it through a delegate
+  are counted separately, for the threshold and for the families. Two
+  signatures on different routes do not add up to a threshold of 2.
 - A delegate book's vote carries `families`; a delegating book with a
   non-empty `acceptedFamilies` refuses a vote whose families are empty or not
   a subset (refused as a whole).
@@ -913,7 +917,8 @@ Before submitting on a book with a policy (or a policy change):
 - Compute, from the families the wallet recorded for each key entry and
   delegate, whether every page that must keep working can still reach its
   accept threshold with signatures of accepted families covering every
-  required family. Refuse a `remove`, `update` or threshold change that
+  required family, on one delegation route (signatures on different routes
+  are not counted together). Refuse a `remove`, `update` or threshold change that
   leaves a page unable to do so with the keys the wallet knows; warn when it
   cannot tell (unknown entries or delegates). Page 1 matters most: it is the
   only page that can change the policy.
@@ -924,7 +929,8 @@ Before submitting on a book with a policy (or a policy change):
 - `UpdateKey` on a page of a policy book is refused (`notAllowed`). Rotate
   with `UpdateKeyPage` and an `update` operation, signed so that the policy
   is met.
-- From `v2-starbase`, `UpdateKey` increases the page version, as
+- From `v2-starbase` (and at `v2-kourou` once the network sets
+  `KourouPatch` to 1 or more), `UpdateKey` increases the page version, as
   `UpdateKeyPage` does; read the page again for `SignerVersion` before the
   next signature.
 - Show users the book's policy, the numeric threshold and the required
