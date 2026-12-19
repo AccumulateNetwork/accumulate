@@ -310,10 +310,22 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 		require.Equal(t, "memo", out.Memo)
 		require.Equal(t, []SignatureFamily{E, M}, out.Families)
 
-		// Memo is field 8 and Families is field 9
+		// Memo is field 8, field 9 is reserved (Decision on main) and Families
+		// is field 10
 		b, err := (&AuthoritySignature{Memo: "m", Families: []SignatureFamily{M}}).MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "010d"+"08016d"+"0905", hex.EncodeToString(b))
+		require.Equal(t, "010d"+"08016d"+"0a05", hex.EncodeToString(b))
+
+		// Data in the reserved field 9 stays extra data, and so does the
+		// Families value after it
+		in, err := hex.DecodeString("010d" + "08016d" + "0901" + "0a05")
+		require.NoError(t, err)
+		out = new(AuthoritySignature)
+		require.NoError(t, out.UnmarshalBinary(in))
+		require.Empty(t, out.Families)
+		b, err = out.MarshalBinary()
+		require.NoError(t, err)
+		require.Equal(t, hex.EncodeToString(in), hex.EncodeToString(b))
 
 		j, err := json.Marshal(&sig)
 		require.NoError(t, err)

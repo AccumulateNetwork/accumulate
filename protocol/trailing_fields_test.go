@@ -203,9 +203,10 @@ func TestKeyBookTrailingFieldsRoundTrip(t *testing.T) {
 	require.Greater(t, decodedFamilies, 1000, "too few samples decode families")
 }
 
-// Any data in AuthoritySignature field 9 (Families), and any other data after
-// field 8, decodes exactly when the release before V2Wallops decodes it, and
-// encodes again to the bytes that release encodes.
+// Any data in AuthoritySignature field 10 (Families, after the reserved field
+// 9), and any other data after field 8, decodes exactly when the release
+// before V2Wallops decodes it, and encodes again to the bytes that release
+// encodes.
 func TestAuthoritySignatureTrailingFieldsRoundTrip(t *testing.T) {
 	r := rand.New(rand.NewSource(58))
 	decodedFamilies := 0
@@ -226,7 +227,7 @@ func TestAuthoritySignatureTrailingFieldsRoundTrip(t *testing.T) {
 		}
 		prefix, err := sig.MarshalBinary()
 		require.NoError(t, err)
-		data := append(prefix, trailingTail(r, 9)...)
+		data := append(prefix, trailingTail(r, 10)...)
 
 		got, ok := requireSameAsBase(t, data, baseUnmarshalAuthoritySignature, new(AuthoritySignature))
 		if ok && len(got.Families) > 0 {

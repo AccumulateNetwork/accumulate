@@ -440,8 +440,10 @@ AuthoritySignature:
     - name: Memo
       type: string
       optional: true
+    # Field 9 is reserved: upstream main uses it for Decision
     - name: Families
       description: are the signature families of the signatures and votes that produced this vote (AIP-058)
+      field-number: 10
       type: SignatureFamily
       marshal-as: enum
       repeatable: true

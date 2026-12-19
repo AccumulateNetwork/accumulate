@@ -7756,15 +7756,15 @@ func (v *AuthorityEntry) IsValid() error {
 }
 
 var fieldNames_AuthoritySignature = []string{
-	1: "Type",
-	2: "Origin",
-	3: "Authority",
-	4: "Vote",
-	5: "TxID",
-	6: "Cause",
-	7: "Delegator",
-	8: "Memo",
-	9: "Families",
+	1:  "Type",
+	2:  "Origin",
+	3:  "Authority",
+	4:  "Vote",
+	5:  "TxID",
+	6:  "Cause",
+	7:  "Delegator",
+	8:  "Memo",
+	10: "Families",
 }
 
 func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
@@ -7803,7 +7803,7 @@ func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
 	}
 	if !(len(v.Families) == 0) {
 		for _, v := range v.Families {
-			writer.WriteEnum(9, v)
+			writer.WriteEnum(10, v)
 		}
 	}
 
@@ -16449,7 +16449,7 @@ func (v *AuthoritySignature) unmarshalTrailingFields() {
 	u := new(AuthoritySignature)
 	reader := encoding.NewReader(bytes.NewReader(v.extraData))
 	for {
-		if x := new(SignatureFamily); reader.ReadEnum(9, x) {
+		if x := new(SignatureFamily); reader.ReadEnum(10, x) {
 			u.Families = append(u.Families, *x)
 		} else {
 			break
@@ -16475,7 +16475,7 @@ func (v *AuthoritySignature) unmarshalTrailingFields() {
 	writer := encoding.NewWriter(buffer)
 	if !(len(u.Families) == 0) {
 		for _, v := range u.Families {
-			writer.WriteEnum(9, v)
+			writer.WriteEnum(10, v)
 		}
 	}
 	_, _, err = writer.Reset(fieldNames_AuthoritySignature)

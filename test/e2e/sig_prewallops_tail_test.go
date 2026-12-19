@@ -57,11 +57,11 @@ key book 0301: submit="" ok ok status=delivered
   delegate=acc://alice.acme/book
 burn: submit="" ok ok status=delivered
 authority signature : submit="" delivered badRequest
-authority signature 0905: submit="" delivered badRequest
-authority signature 097f: submit="" delivered badRequest
-authority signature 09: submit="" delivered badRequest
-authority signature 098100: submit="" delivered badRequest
-authority signature 0a01: submit="" delivered badRequest
+authority signature 0a05: submit="" delivered badRequest
+authority signature 0a7f: submit="" delivered badRequest
+authority signature 0a: submit="" delivered badRequest
+authority signature 0a8100: submit="" delivered badRequest
+authority signature 0b01: submit="" delivered badRequest
 `
 
 // AIP-058 section 12: at V2Starbase, envelopes that carry a key book or an
@@ -153,7 +153,7 @@ func TestPreWallopsWireTails(t *testing.T) {
 		Cause:     txn.Transaction[0].ID(),
 	}).MarshalBinary()
 	require.NoError(t, err)
-	for _, tail := range []string{"", "0905", "097f", "09", "098100", "0a01"} {
+	for _, tail := range []string{"", "0a05", "0a7f", "0a", "0a8100", "0b01"} {
 		b, err := hex.DecodeString(tail)
 		require.NoError(t, err)
 		sig := new(AuthoritySignature)
