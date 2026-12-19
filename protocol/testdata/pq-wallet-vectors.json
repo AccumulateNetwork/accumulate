@@ -79,7 +79,7 @@
       },
       {
         "name": "setSignaturePolicy",
-        "value": 8
+        "value": 9
       }
     ],
     "mldsa87Context": "accumulate/sig/v1",
@@ -1332,8 +1332,8 @@
       "id": "enc-set-signature-policy-op",
       "description": "SetSignaturePolicy operation alone, accepted and required {mldsa, slhdsa}",
       "kind": "keyPageOperation",
-      "binary": "01080205020603050306",
-      "binarySha256": "aa06acd76289ac99eab5949884f0f6f4cbad0f92b812fcca6ffc15ea19656122",
+      "binary": "01090205020603050306",
+      "binarySha256": "16b456d03f145d5476e5c7d049beb05eb07e69a4dfadc824f165801103d323b4",
       "json": {
         "type": "setSignaturePolicy",
         "accepted": [
@@ -1350,8 +1350,8 @@
       "id": "enc-update-key-page-set-policy",
       "description": "UpdateKeyPage body: SetSignaturePolicy accepted {mldsa, slhdsa}, required {mldsa, slhdsa}; principal must be page 1",
       "kind": "transactionBody",
-      "binary": "010f020a01080205020603050306",
-      "binarySha256": "90984fa709c1a180f15736dc7a6528be650454748bf839906d0041fc13881c75",
+      "binary": "010f020a01090205020603050306",
+      "binarySha256": "8319adaea882502af45699c30a5bea53399a58c2332edf74e1512dd6f5d65694",
       "json": {
         "type": "updateKeyPage",
         "operation": [
@@ -1373,8 +1373,8 @@
       "id": "enc-update-key-page-migrate",
       "description": "UpdateKeyPage body, AIP-058 example 1 step 2: SetSignaturePolicy accepted {mldsa} then RemoveKey of the Ed25519 key hash of derive-ed25519-0; signed by the ML-DSA-87 key",
       "kind": "transactionBody",
-      "binary": "010f0204010802050226010202220120081a2c120834760ccf108bb296b4559bf4cef22023d3da50715323a0270d1d47",
-      "binarySha256": "5813ca8a67a54a1bf074b12efa395bfadc9f43264c2981b109a5e5fce0e2a321",
+      "binary": "010f0204010902050226010202220120081a2c120834760ccf108bb296b4559bf4cef22023d3da50715323a0270d1d47",
+      "binarySha256": "31b9afe20fe4b289485dad6aa31d50eb11dbc8f3fcadbd321a975ca81c690e60",
       "json": {
         "type": "updateKeyPage",
         "operation": [
@@ -1489,8 +1489,8 @@
       "id": "enc-set-signature-policy-unordered",
       "description": "SetSignaturePolicy with accepted {slhdsa, mldsa} (not ascending): decodes and re-encodes byte for byte, and the transaction fails",
       "kind": "keyPageOperation",
-      "binary": "010802060205",
-      "binarySha256": "4692e4bdb1e2a45e5115cdb1e0264a53e6b71dcec9328d632acb47a6f015b0e6",
+      "binary": "010902060205",
+      "binarySha256": "4141619007baa647e6bb73440f447622db32c158affce2689b6e7231efc26eed",
       "json": {
         "type": "setSignaturePolicy",
         "accepted": [
