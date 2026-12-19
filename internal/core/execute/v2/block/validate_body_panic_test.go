@@ -47,7 +47,7 @@ func TestValidateBodyInBlockRecoversPanic(t *testing.T) {
 
 		var err error
 		require.NotPanics(t, func() {
-			_, err = TransactionMessage{}.validateBodyInBlock(ctx, txn)
+			_, err = TransactionMessage{}.validateBodyInBlock(ctx, txn, false)
 		})
 		return err
 	}
