@@ -194,7 +194,7 @@ Every claim above is asserted by `test/e2e/txn_delegate_authority_test.go`:
 | test | claim |
 |---|---|
 | `TestDelegate_RotatesOwnEntryBelowThreshold` | a delegate rotates its own entry alone on a 4-of-7 page |
-| `TestDelegate_UpdateKeyAddsSideKeyPreservingDelegate` | `UpdateKey` adds a key while preserving the delegate; the side key then signs directly; the page version is not bumped |
+| `TestDelegate_UpdateKeyAddsSideKeyPreservingDelegate` | `UpdateKey` adds a key while preserving the delegate; the side key then signs directly; the page version is bumped once KourouPatch1 is on |
 | `TestDelegate_CannotRepointOwnDelegateAlone` | repointing a delegate does not execute below the page threshold |
 | `TestDelegate_SideKeyDoesNotDoubleCount` | one entry contributes one signature, with a control proving the threshold is reachable |
 | `TestDelegate_SideKeyVsDelegatePaysDifferentCredits` | a direct signature is paid by the page holding the entry; a delegated one by the delegate's page |

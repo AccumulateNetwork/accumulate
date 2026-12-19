@@ -165,6 +165,28 @@ func (m *MockEthereumHTLC) GetPreimage(contractID [32]byte) ([]byte, error) {
 	return lock.Preimage, nil
 }
 
+// htlcGenesis starts the network at the wall clock. These tests set hash lock
+// expirations from time.Now(), and under KourouPatch1 (every version after
+// v2-kourou) Execute measures the expiration from the block time.
+func htlcGenesis() simulator.Option {
+	return simulator.Genesis(time.Now())
+}
+
+// requireHashLockRefused asserts that a send with a bad hash lock is refused
+// with msg. Under KourouPatch1 the body is validated before the transaction is
+// recorded, so the refusal may come at submission instead of execution.
+func requireHashLockRefused(t *testing.T, sim *Sim, st *TransactionStatus, msg string) {
+	t.Helper()
+	if st.Error != nil {
+		require.ErrorContains(t, st.AsError(), msg)
+		return
+	}
+	sim.StepUntil(Txn(st.TxID).Fails())
+	r := sim.QueryTransaction(st.TxID, nil)
+	require.NotNil(t, r.Error)
+	require.Contains(t, r.Error.Message, msg)
+}
+
 // findLockedDeposit finds the SyntheticLockedDeposit transaction among produced transactions
 func findLockedDeposit(t *testing.T, sim *Sim, sendTxID *url.TxID) *url.TxID {
 	t.Helper()
@@ -190,7 +212,7 @@ func TestHTLC_SuccessfulRelease_SHA256(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	// Create Alice's accounts
@@ -258,7 +280,7 @@ func TestHTLC_SuccessfulRelease_SHA256D(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -318,7 +340,7 @@ func TestHTLC_SuccessfulRelease_HASH160(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -380,7 +402,7 @@ func TestHTLC_WrongPreimage(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -441,7 +463,7 @@ func TestHTLC_UnauthorizedRelease(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -495,7 +517,7 @@ func TestHTLC_DoubleRelease(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -557,7 +579,7 @@ func TestHTLC_CrossPartition(t *testing.T) {
 	// 2 BVNs for cross-partition testing
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 2, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	// Route Alice to BVN0, Bob to BVN1
@@ -615,7 +637,7 @@ func TestHTLC_LiteAccountRecipient(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -678,7 +700,7 @@ func TestHTLC_ExpirationRegistration(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	// Setup Alice with tokens
@@ -760,7 +782,7 @@ func TestHTLC_ValidationErrors(t *testing.T) {
 
 		sim := NewSim(t,
 			simulator.SimpleNetwork(t.Name(), 1, 1),
-			simulator.Genesis(GenesisTime),
+			htlcGenesis(),
 		)
 
 		MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -778,7 +800,7 @@ func TestHTLC_ValidationErrors(t *testing.T) {
 				SendTokens(10, AcmePrecisionPower).To("bob/tokens").
 				SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey))
 
-		sim.StepUntil(Txn(st.TxID).Fails())
+		requireHashLockRefused(t, sim, st, "must be at least 10 minutes in the future")
 	})
 
 	t.Run("HashLockExpirationTooFar", func(t *testing.T) {
@@ -787,7 +809,7 @@ func TestHTLC_ValidationErrors(t *testing.T) {
 
 		sim := NewSim(t,
 			simulator.SimpleNetwork(t.Name(), 1, 1),
-			simulator.Genesis(GenesisTime),
+			htlcGenesis(),
 		)
 
 		MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -805,7 +827,7 @@ func TestHTLC_ValidationErrors(t *testing.T) {
 				SendTokens(10, AcmePrecisionPower).To("bob/tokens").
 				SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey))
 
-		sim.StepUntil(Txn(st.TxID).Fails())
+		requireHashLockRefused(t, sim, st, "cannot exceed 30 days")
 	})
 }
 
@@ -832,7 +854,7 @@ func TestHTLC_CrossChainSwap_AccumulateInitiated(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	// Create Alice's Accumulate account with ACME
@@ -953,7 +975,7 @@ func TestHTLC_CrossChainSwap_EthereumInitiated(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	// Create Alice's Accumulate account with ACME
@@ -1108,7 +1130,7 @@ func TestHTLC_CrossChainSwap_WrongPreimage(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
@@ -1187,7 +1209,7 @@ func TestHTLC_CrossChainSwap_MultipleSwaps(t *testing.T) {
 
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 1, 1),
-		simulator.Genesis(GenesisTime),
+		htlcGenesis(),
 	)
 
 	MakeIdentity(t, sim.DatabaseFor(alice), alice, aliceKey[32:])
