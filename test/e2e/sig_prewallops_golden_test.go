@@ -28,31 +28,32 @@ import (
 )
 
 // preWallopsGolden is the outcome of the workload of
-// TestPreWallopsResultsUnchanged at V2Starbase, recorded at d1b91dfc5: the
-// status and credit cost of each transaction, the hash of each authority vote
+// TestPreWallopsResultsUnchanged at V2Starbase, recorded at 7541d2bc2 (ML-DSA-87
+// merged with main, before AIP-058): the status and credit cost of each
+// transaction, the hash of each authority vote
 // and the hash of each account's state. State roots are not compared: the
 // simulator does not reproduce them from run to run.
 const preWallopsGolden = `
 send tokens: submit="" status=delivered fee=300
-  vote acc://alice.acme/book accept dde7deaec54a9e625f06bf88b43baddc9c2ae96a55470ac6dc80bad48c536393
+  vote acc://alice.acme/book accept f1b1daa78c597899b3584db7c39d8aac080f4921f1316d6239c6e7adc56ab621
 set threshold: submit="" status=delivered fee=300
-  vote acc://alice.acme/book accept bb22d18163a33a2149d37ccdf4bd8d197424c6eee1582ebac9a6ffc506d454b8
+  vote acc://alice.acme/book accept ae48b8437917f6777b46e7e00c9e5f080004f39a3c401fcc28d015bfbfcd4a90
 multisig: submit="" status=delivered fee=11
-  vote acc://alice.acme/book accept 1a9318d1ba496300fa5996d3b346ddac9676da72f7a6739822a93921047a3443
+  vote acc://alice.acme/book accept 5f3bd377944e1e24909c36b977a1dd26dfb63a358c7726e3288482a679f03fe2
 accept and reject: submit="" status=pending fee=11
 delegated: submit="" status=delivered fee=11
-  vote acc://alice.acme/book accept 18581314238a20baab5a80f9a31f5e4061ba66e64b093566af3f95c5dc035ce0
+  vote acc://alice.acme/book accept 5e7ed9045ae423004355f834aa5ddf2a02cccc338b5f173c72a10964868d0260
 nested delegated: submit="" status=delivered fee=12
-  vote acc://alice.acme/book accept d7dff6da0f9c0b24a2d55dc9e5cd2d28c0adeb73dfb8e1aefa68a6ca896d9c70
+  vote acc://alice.acme/book accept ebf5dc429d5678772099146c027bf83b0fa2f7addbd851381799f10d9643d342
 update key: submit="" status=delivered fee=300
-  vote acc://bob.acme/book accept 6015e198ffea8add897caee14734aa90f1e846b2e9f32a4df35509e85271ce2c
+  vote acc://bob.acme/book accept a80a0033cf89337305a80a0378829b0581073b6606d6648a3fc5b9832c39c9ca
 create key page: submit="" status=delivered fee=10001
-  vote acc://alice.acme/book accept 9cb6b4a7f6a60f8a31e991e5241cbaa47750c166a7fe14c1e2de2d18c547342f
+  vote acc://alice.acme/book accept 4e5789f201a539fecc0b2bd3bb4f065e251f2ddaa6fab8c2bd379ae0a12a3a3c
 acc://alice.acme/book/1: a2c48d8677ae7c954b44889e237d7166a18d64d0f278c05a0f10f82c42d07032
 acc://alice.acme/book: cb1a6124e4566303adf8d31adfa03755c67aaac3cc432bfe48c6c499284d6d8b
 acc://alice.acme/book/2: 82c33fb24060833795f9075561450029ec01ff235a5a15fd7534e54cba130b60
 acc://alice.acme/tokens: cd9c3e1345e1a072296bc3891b501e153767593cb3df8f493e0679052c9a7707
-acc://bob.acme/book/1: cf056af718892bb11504bbe2cb4ff79dca06c1bbecbef82f9794a336e660cf45
+acc://bob.acme/book/1: 655864716058db4cd1b4008091b5bd9578a2d5baadf801fc2c490d4a4aa5dba9
 acc://bob.acme/tokens: 15b9d6efbd5ffe7a8764283cc0e1bf46f83e615144acf911dc3f4c31f344c712
 acc://carol.acme/book/1: 4746081f474c53e95796c1bbb514b5d2b1a85a5f758b9cc33fdd7ff5647b2901
 `
@@ -60,7 +61,7 @@ acc://carol.acme/book/1: 4746081f474c53e95796c1bbb514b5d2b1a85a5f758b9cc33fdd7ff
 // AIP-058 section 12: a fixed workload of multisignature, delegated, nested
 // delegated, rejected, UpdateKey and key page transactions on one BVN at
 // V2Starbase gives the statuses, fees, votes and account states recorded at
-// d1b91dfc5. Set PREWALLOPS_GOLDEN=print to print the outcome instead of
+// 7541d2bc2. Set PREWALLOPS_GOLDEN=print to print the outcome instead of
 // comparing it.
 func TestPreWallopsResultsUnchanged(t *testing.T) {
 	g := new(core.GlobalValues)
