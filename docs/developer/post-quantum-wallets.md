@@ -458,7 +458,9 @@ Check each step against `protocol/testdata/mldsa87-vectors.json` and
    reference implementation; it is out of scope here and no vector covers
    it. If your wallet does not already implement it, stop and report. A header
    or a body whose encoding is exactly 64 bytes is rejected (`cannot process
-   transaction: header is 64 bytes long`, or `body is 64 bytes long`).
+   transaction: header is 64 bytes long`, or `body is 64 bytes long`; a
+   signature submitted without the transaction gets `invalid transaction:`
+   followed by the same text).
 5. Signing hash: `M = SHA-256(H_md || H_tx)` (32 bytes).
 6. Sign, hedged: `ML-DSA.Sign(sk, M, ctx = "accumulate/sig/v1")` or
    `slh_sign(SK, M, ctx = "accumulate/sig/slhdsa/v1", addrnd = 32 fresh
@@ -658,7 +660,7 @@ Key page operations (`KeyPageOperationType`; JSON `type`):
 | `setThreshold` = 4 | 2 | Threshold | uint |
 | `setRejectThreshold` = 6 | 2 | Threshold | uint |
 | `setResponseThreshold` = 7 | 2 | Threshold | uint |
-| `setSignaturePolicy` = 8 | 2 | Accepted | SignatureFamily (enum), repeated |
+| `setSignaturePolicy` = 9 | 2 | Accepted | SignatureFamily (enum), repeated |
 | | 3 | Required | SignatureFamily (enum), repeated |
 
 Field 1 of every operation is its type. (`updateAllowed` = 5 is unchanged and
