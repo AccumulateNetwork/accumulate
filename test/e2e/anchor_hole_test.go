@@ -13,10 +13,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/build"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	. "gitlab.com/accumulatenetwork/accumulate/protocol"
 	. "gitlab.com/accumulatenetwork/accumulate/test/harness"
+	. "gitlab.com/accumulatenetwork/accumulate/test/helpers"
 	"gitlab.com/accumulatenetwork/accumulate/test/simulator"
 )
 
@@ -41,6 +44,69 @@ import (
 // failure mode worth guarding, since the pull is reached through a runtime type
 // assertion that can quietly miss.
 func TestAnchorHoleRecoveredByRange(t *testing.T) {
+	sim, st, dropped, bob := anchorHole(t, false, network.KourouPatch1)
+
+	sim.StepUntil(
+		Sig(st[1].TxID).Completes(),
+		Txn(st[0].TxID).Completes())
+
+	require.True(t, dropped.Load(), "the test never dropped an anchor, so it proved nothing")
+
+	account, err := bob.Tokens("tokens").Load(sim.DatabaseFor)
+	require.NoError(t, err)
+	require.Equal(t, 123, int(account.Balance.Int64()))
+}
+
+// Under v2-kourou without KourouPatch1, a single recovered copy, carrying one
+// validator signature below the threshold of 2, fills the hole: its collection
+// proof stands in for the quorum, as v2-kourou was released, so blocks executed
+// before the patch replay as they did.
+func TestAnchorHoleFilledByOneRecoveredCopyUnderKourou(t *testing.T) {
+	sim, st, dropped, bob := anchorHole(t, true, 0)
+
+	sim.StepUntil(
+		Sig(st[1].TxID).Completes(),
+		Txn(st[0].TxID).Completes())
+
+	require.True(t, dropped.Load(), "the test never dropped an anchor, so it proved nothing")
+
+	account, err := bob.Tokens("tokens").Load(sim.DatabaseFor)
+	require.NoError(t, err)
+	require.Equal(t, 123, int(account.Balance.Int64()))
+}
+
+// Once the network turns on KourouPatch1, a single recovered copy carries one
+// validator signature, below the threshold of 2, and its collection proof does
+// not make up the difference: only validator signatures authorize an anchor, so
+// the hole stays open.
+func TestAnchorHoleNotFilledByOneRecoveredCopy(t *testing.T) {
+	sim, _, dropped, _ := anchorHole(t, true, network.KourouPatch1)
+
+	sim.StepN(100)
+	require.True(t, dropped.Load(), "the test never dropped an anchor, so it proved nothing")
+
+	// Every stream with anchors received past the hole is still stopped at it
+	var gaps int
+	for _, part := range []string{Directory, "BVN0", "BVN1", "BVN2"} {
+		ledger := GetAccount[*AnchorLedger](t, sim.Database(part), PartitionUrl(part).JoinPath(AnchorPool))
+		for _, src := range ledger.Sequence {
+			if src.Received <= anchorHoleAt {
+				continue
+			}
+			gaps++
+			require.Less(t, src.Delivered, uint64(anchorHoleAt), "%v filled the hole from %v with one recovered copy", part, src.Url)
+		}
+	}
+	require.NotZero(t, gaps, "no stream received anchors past the hole, so the test proved nothing")
+}
+
+const anchorHoleAt = 2
+
+// anchorHole drops every original copy of one anchor and lets the destination
+// pull it back by range. With oneCopy, only one recovered copy, carrying one
+// signature, is let through per direction. The network runs v2-kourou with the
+// given KourouPatch level.
+func anchorHole(t *testing.T, oneCopy bool, patch uint64) (*Sim, []*TransactionStatus, *atomic.Bool, *build.IdentityBuilder) {
 	alice := build.
 		Identity("alice").Create("book").
 		Tokens("tokens").Create("ACME").Add(1e9).Identity().
@@ -53,6 +119,15 @@ func TestAnchorHoleRecoveredByRange(t *testing.T) {
 		Tokens("tokens").Create("ACME").Identity()
 
 	before := gatherCounter(t, "accumulate_crosschain_heals_total", "type", "anchor-range")
+	t.Cleanup(func() {
+		if t.Failed() || oneCopy && patch >= network.KourouPatch1 {
+			return
+		}
+		after := gatherCounter(t, "accumulate_crosschain_heals_total", "type", "anchor-range")
+		require.Greater(t, after, before,
+			"the hole was filled, but not by a range request — the destination-side "+
+				"pull never ran and the source-side push covered for it")
+	})
 
 	// Drop one anchor SEQUENCE NUMBER, from every validator.
 	//
@@ -63,13 +138,16 @@ func TestAnchorHoleRecoveredByRange(t *testing.T) {
 	//
 	// Every partition pair has its own stream, so the hole — and the single
 	// recovered copy allowed to repair it — is per direction.
-	const holeAt = 2
-	var dropped atomic.Bool
+	const holeAt = anchorHoleAt
+	dropped := new(atomic.Bool)
 	var mu sync.Mutex
 	recovered := map[string]bool{}
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 3, 3),
-		simulator.Genesis(GenesisTime).With(alice, bob),
+		simulator.GenesisWith(GenesisTime, &core.GlobalValues{
+			ExecutorVersion: ExecutorVersionV2Kourou,
+			Globals:         &NetworkGlobals{KourouPatch: patch},
+		}).With(alice, bob),
 		simulator.DisableAnchorHealing(),
 		simulator.CaptureDispatchedMessages(func(ctx context.Context, env *messaging.Envelope) (bool, error) {
 			for _, msg := range env.Messages {
@@ -87,15 +165,13 @@ func TestAnchorHoleRecoveredByRange(t *testing.T) {
 					return false, nil // Do not send
 				}
 
-				// Let exactly ONE recovered copy through, and drop the rest.
-				//
-				// Without this the test proves less than it appears to. Every
-				// destination validator runs its own conductor, so each pulls the
-				// missing anchor and submits its own signed copy — three copies,
-				// three signatures, quorum reached, and the anchor executes by the
-				// ordinary path whether or not the proof was ever consulted. One
-				// copy carries one signature, which is below the threshold of 2,
-				// so completion can only mean the collection proof authorized it.
+				// Every destination validator runs its own conductor, so each
+				// pulls the missing anchor and submits its own signed copy, and
+				// their signatures reach the quorum. With oneCopy, let exactly
+				// one recovered copy through per direction and drop the rest.
+				if !oneCopy {
+					return true, nil
+				}
 				key := seq.Source.String() + " -> " + seq.Destination.String()
 				mu.Lock()
 				defer mu.Unlock()
@@ -113,19 +189,5 @@ func TestAnchorHoleRecoveredByRange(t *testing.T) {
 		build.Transaction().For(alice, "tokens").
 			SendTokens(123, 0).To(bob, "tokens").
 			SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey))
-
-	sim.StepUntil(
-		Sig(st[1].TxID).Completes(),
-		Txn(st[0].TxID).Completes())
-
-	require.True(t, dropped.Load(), "the test never dropped an anchor, so it proved nothing")
-
-	account, err := bob.Tokens("tokens").Load(sim.DatabaseFor)
-	require.NoError(t, err)
-	require.Equal(t, 123, int(account.Balance.Int64()))
-
-	after := gatherCounter(t, "accumulate_crosschain_heals_total", "type", "anchor-range")
-	require.Greater(t, after, before,
-		"the hole was filled, but not by a range request — the destination-side "+
-			"pull never ran and the source-side push covered for it")
+	return sim, st, dropped, bob
 }

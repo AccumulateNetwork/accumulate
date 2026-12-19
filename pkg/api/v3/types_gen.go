@@ -166,7 +166,13 @@ type ConsensusStatus struct {
 	AnchorHeals uint64 `json:"anchorHeals,omitempty" form:"anchorHeals" query:"anchorHeals"`
 	// RetainedBlocks is the range of minor blocks this node can produce historical account state proofs for; absent means none.
 	RetainedBlocks *BlockRange `json:"retainedBlocks,omitempty" form:"retainedBlocks" query:"retainedBlocks"`
-	extraData      []byte
+	// LightBlock is the block's signed header, with its canonical commit, and validator set, as a CometBFT LightBlock in protobuf encoding, if IncludeLightBlock is set.
+	LightBlock []byte `json:"lightBlock,omitempty" form:"lightBlock" query:"lightBlock"`
+	// BlockResults is the block's results, as a CometBFT ResponseFinalizeBlock in protobuf encoding, if IncludeLightBlock is set and the node keeps them. The results of block H are committed by the header of block H+1 (LastResultsHash and AppHash), not by this block's header, so verifying them needs the light block of H+1.
+	BlockResults []byte `json:"blockResults,omitempty" form:"blockResults" query:"blockResults"`
+	// EarliestBlock is the earliest block whose header, validator set and results this node still holds.
+	EarliestBlock uint64 `json:"earliestBlock,omitempty" form:"earliestBlock" query:"earliestBlock"`
+	extraData     []byte
 }
 
 type ConsensusStatusOptions struct {
@@ -175,7 +181,11 @@ type ConsensusStatusOptions struct {
 	Partition         string `json:"partition,omitempty" form:"partition" query:"partition" validate:"required"`
 	IncludePeers      *bool  `json:"includePeers,omitempty" form:"includePeers" query:"includePeers"`
 	IncludeAccumulate *bool  `json:"includeAccumulate,omitempty" form:"includeAccumulate" query:"includeAccumulate"`
-	extraData         []byte
+	// IncludeLightBlock requests the signed header, validator set and block results of a block.
+	IncludeLightBlock *bool `json:"includeLightBlock,omitempty" form:"includeLightBlock" query:"includeLightBlock"`
+	// Height is the block IncludeLightBlock returns; zero means the latest block with a canonical commit, the one before the latest. A block this node no longer holds is IncompleteChain and one beyond its latest is NotReady.
+	Height    uint64 `json:"height,omitempty" form:"height" query:"height"`
+	extraData []byte
 }
 
 type DataQuery struct {
@@ -927,6 +937,9 @@ func (v *ConsensusStatus) Copy() *ConsensusStatus {
 	if v.RetainedBlocks != nil {
 		u.RetainedBlocks = (v.RetainedBlocks).Copy()
 	}
+	u.LightBlock = encoding.BytesCopy(v.LightBlock)
+	u.BlockResults = encoding.BytesCopy(v.BlockResults)
+	u.EarliestBlock = v.EarliestBlock
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -950,6 +963,11 @@ func (v *ConsensusStatusOptions) Copy() *ConsensusStatusOptions {
 		u.IncludeAccumulate = new(bool)
 		*u.IncludeAccumulate = *v.IncludeAccumulate
 	}
+	if v.IncludeLightBlock != nil {
+		u.IncludeLightBlock = new(bool)
+		*u.IncludeLightBlock = *v.IncludeLightBlock
+	}
+	u.Height = v.Height
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2265,6 +2283,15 @@ func (v *ConsensusStatus) Equal(u *ConsensusStatus) bool {
 	case !((v.RetainedBlocks).Equal(u.RetainedBlocks)):
 		return false
 	}
+	if !(bytes.Equal(v.LightBlock, u.LightBlock)) {
+		return false
+	}
+	if !(bytes.Equal(v.BlockResults, u.BlockResults)) {
+		return false
+	}
+	if !(v.EarliestBlock == u.EarliestBlock) {
+		return false
+	}
 
 	return true
 }
@@ -2290,6 +2317,17 @@ func (v *ConsensusStatusOptions) Equal(u *ConsensusStatusOptions) bool {
 	case v.IncludeAccumulate == nil || u.IncludeAccumulate == nil:
 		return false
 	case !(*v.IncludeAccumulate == *u.IncludeAccumulate):
+		return false
+	}
+	switch {
+	case v.IncludeLightBlock == u.IncludeLightBlock:
+		// equal
+	case v.IncludeLightBlock == nil || u.IncludeLightBlock == nil:
+		return false
+	case !(*v.IncludeLightBlock == *u.IncludeLightBlock):
+		return false
+	}
+	if !(v.Height == u.Height) {
 		return false
 	}
 
@@ -4085,6 +4123,9 @@ var fieldNames_ConsensusStatus = []string{
 	11: "SyntheticHeals",
 	12: "AnchorHeals",
 	13: "RetainedBlocks",
+	14: "LightBlock",
+	15: "BlockResults",
+	16: "EarliestBlock",
 }
 
 func (v *ConsensusStatus) MarshalBinary() ([]byte, error) {
@@ -4137,6 +4178,15 @@ func (v *ConsensusStatus) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.RetainedBlocks == nil) {
 		writer.WriteValue(13, v.RetainedBlocks.MarshalBinary)
+	}
+	if !(len(v.LightBlock) == 0) {
+		writer.WriteBytes(14, v.LightBlock)
+	}
+	if !(len(v.BlockResults) == 0) {
+		writer.WriteBytes(15, v.BlockResults)
+	}
+	if !(v.EarliestBlock == 0) {
+		writer.WriteUint(16, v.EarliestBlock)
 	}
 
 	_, _, err := writer.Reset(fieldNames_ConsensusStatus)
@@ -4215,6 +4265,8 @@ var fieldNames_ConsensusStatusOptions = []string{
 	2: "Partition",
 	3: "IncludePeers",
 	4: "IncludeAccumulate",
+	5: "IncludeLightBlock",
+	6: "Height",
 }
 
 func (v *ConsensusStatusOptions) MarshalBinary() ([]byte, error) {
@@ -4238,6 +4290,12 @@ func (v *ConsensusStatusOptions) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.IncludeAccumulate == nil) {
 		writer.WriteBool(4, *v.IncludeAccumulate)
+	}
+	if !(v.IncludeLightBlock == nil) {
+		writer.WriteBool(5, *v.IncludeLightBlock)
+	}
+	if !(v.Height == 0) {
+		writer.WriteUint(6, v.Height)
 	}
 
 	_, _, err := writer.Reset(fieldNames_ConsensusStatusOptions)
@@ -7736,6 +7794,15 @@ func (v *ConsensusStatus) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x := new(BlockRange); reader.ReadValue(13, x.UnmarshalBinaryFrom) {
 		v.RetainedBlocks = x
 	}
+	if x, ok := reader.ReadBytes(14); ok {
+		v.LightBlock = x
+	}
+	if x, ok := reader.ReadBytes(15); ok {
+		v.BlockResults = x
+	}
+	if x, ok := reader.ReadUint(16); ok {
+		v.EarliestBlock = x
+	}
 
 	seen, err := reader.Reset(fieldNames_ConsensusStatus)
 	if err != nil {
@@ -7767,6 +7834,12 @@ func (v *ConsensusStatusOptions) UnmarshalBinaryFrom(rd io.Reader) error {
 	}
 	if x, ok := reader.ReadBool(4); ok {
 		v.IncludeAccumulate = &x
+	}
+	if x, ok := reader.ReadBool(5); ok {
+		v.IncludeLightBlock = &x
+	}
+	if x, ok := reader.ReadUint(6); ok {
+		v.Height = x
 	}
 
 	seen, err := reader.Reset(fieldNames_ConsensusStatusOptions)
@@ -9493,6 +9566,9 @@ func init() {
 		encoding.NewTypeField("syntheticHeals", "uint64"),
 		encoding.NewTypeField("anchorHeals", "uint64"),
 		encoding.NewTypeField("retainedBlocks", "BlockRange"),
+		encoding.NewTypeField("lightBlock", "bytes"),
+		encoding.NewTypeField("blockResults", "bytes"),
+		encoding.NewTypeField("earliestBlock", "uint64"),
 	}, "ConsensusStatus", "consensusStatus")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -9500,6 +9576,8 @@ func init() {
 		encoding.NewTypeField("partition", "string"),
 		encoding.NewTypeField("includePeers", "bool"),
 		encoding.NewTypeField("includeAccumulate", "bool"),
+		encoding.NewTypeField("includeLightBlock", "bool"),
+		encoding.NewTypeField("height", "uint64"),
 	}, "ConsensusStatusOptions", "consensusStatusOptions")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -10057,6 +10135,9 @@ func (v *ConsensusStatus) MarshalJSON() ([]byte, error) {
 		SyntheticHeals   uint64                                `json:"syntheticHeals,omitempty"`
 		AnchorHeals      uint64                                `json:"anchorHeals,omitempty"`
 		RetainedBlocks   *BlockRange                           `json:"retainedBlocks,omitempty"`
+		LightBlock       *string                               `json:"lightBlock,omitempty"`
+		BlockResults     *string                               `json:"blockResults,omitempty"`
+		EarliestBlock    uint64                                `json:"earliestBlock,omitempty"`
 		ExtraData        *string                               `json:"$epilogue,omitempty"`
 	}{}
 	if !(!v.Ok) {
@@ -10097,6 +10178,15 @@ func (v *ConsensusStatus) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.RetainedBlocks == nil) {
 		u.RetainedBlocks = v.RetainedBlocks
+	}
+	if !(len(v.LightBlock) == 0) {
+		u.LightBlock = encoding.BytesToJSON(v.LightBlock)
+	}
+	if !(len(v.BlockResults) == 0) {
+		u.BlockResults = encoding.BytesToJSON(v.BlockResults)
+	}
+	if !(v.EarliestBlock == 0) {
+		u.EarliestBlock = v.EarliestBlock
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -11121,6 +11211,9 @@ func (v *ConsensusStatus) UnmarshalJSON(data []byte) error {
 		SyntheticHeals   uint64                                `json:"syntheticHeals,omitempty"`
 		AnchorHeals      uint64                                `json:"anchorHeals,omitempty"`
 		RetainedBlocks   *BlockRange                           `json:"retainedBlocks,omitempty"`
+		LightBlock       *string                               `json:"lightBlock,omitempty"`
+		BlockResults     *string                               `json:"blockResults,omitempty"`
+		EarliestBlock    uint64                                `json:"earliestBlock,omitempty"`
 		ExtraData        *string                               `json:"$epilogue,omitempty"`
 	}{}
 	u.Ok = v.Ok
@@ -11136,6 +11229,9 @@ func (v *ConsensusStatus) UnmarshalJSON(data []byte) error {
 	u.SyntheticHeals = v.SyntheticHeals
 	u.AnchorHeals = v.AnchorHeals
 	u.RetainedBlocks = v.RetainedBlocks
+	u.LightBlock = encoding.BytesToJSON(v.LightBlock)
+	u.BlockResults = encoding.BytesToJSON(v.BlockResults)
+	u.EarliestBlock = v.EarliestBlock
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -11161,6 +11257,17 @@ func (v *ConsensusStatus) UnmarshalJSON(data []byte) error {
 	v.SyntheticHeals = u.SyntheticHeals
 	v.AnchorHeals = u.AnchorHeals
 	v.RetainedBlocks = u.RetainedBlocks
+	if x, err := encoding.BytesFromJSON(u.LightBlock); err != nil {
+		return fmt.Errorf("error decoding LightBlock: %w", err)
+	} else {
+		v.LightBlock = x
+	}
+	if x, err := encoding.BytesFromJSON(u.BlockResults); err != nil {
+		return fmt.Errorf("error decoding BlockResults: %w", err)
+	} else {
+		v.BlockResults = x
+	}
+	v.EarliestBlock = u.EarliestBlock
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

@@ -108,10 +108,21 @@ func (k signerShim) Sign(sig protocol.Signature, sigMdHash, message []byte) erro
 	case *protocol.MLDSA87Signature:
 		// The signer must produce a hedged ML-DSA-87 signature of the hash
 		// under [protocol.MLDSA87Context]
-		data := sigMdHash
+		// The output is held aside and assigned only if it verifies under the
+		// signature's public key.
+		var data []byte
+		data = append(data, sigMdHash...)
 		data = append(data, message...)
 		hash := sha256.Sum256(data)
-		sig.Signature, err = k.Signer.Sign(hash[:])
+		var out []byte
+		out, err = k.Signer.Sign(hash[:])
+		if err != nil {
+			break
+		}
+		if !protocol.VerifyMLDSA87Hash(sig.PublicKey, hash[:], out) {
+			return errors.InternalError.With("ML-DSA-87 signer produced a signature that does not verify")
+		}
+		sig.Signature = out
 
 	case *protocol.SLHDSAShake256sSignature:
 		// The signer must produce a hedged SLH-DSA-SHAKE-256s signature of

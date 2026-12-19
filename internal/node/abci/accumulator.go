@@ -607,7 +607,14 @@ func (app *Accumulator) CheckTx(_ context.Context, req *abci.RequestCheckTx) (rc
 		resp.Log += fmt.Sprintf("envelope(%d/%s) %v;", i, result.Code.String(), result.Error)
 	}
 
-	// If a transaction body is 64 bytes, the batch fails
+	// If a transaction body is 64 bytes, the batch fails.
+	//
+	// A 64-byte header is not checked here. The executor's Validate refuses a
+	// user transaction with a 64-byte header once the active globals turn on
+	// KourouPatch1, and a failed user message fails the batch above, so the
+	// mempool follows the same activation as execution. Checking here would
+	// refuse such transactions as soon as the binary ships, and would refuse
+	// synthetic and anchor transactions, which the executor builds itself.
 	if resp.Code == abci.CodeTypeOK {
 		for i, txn := range txns {
 			if txn.BodyIs64Bytes() {

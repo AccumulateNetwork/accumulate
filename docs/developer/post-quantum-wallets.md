@@ -456,9 +456,9 @@ Check each step against `protocol/testdata/mldsa87-vectors.json` and
    `writeDataTo` and their synthetic and system forms) use a different body
    hash, defined by `hashWriteData` in `protocol/transaction_hash.go` of the
    reference implementation; it is out of scope here and no vector covers
-   it. If your wallet does not already implement it, stop and report. A body
-   whose encoding is exactly 64 bytes is rejected (`cannot process
-   transaction: body is 64 bytes long`).
+   it. If your wallet does not already implement it, stop and report. A header
+   or a body whose encoding is exactly 64 bytes is rejected (`cannot process
+   transaction: header is 64 bytes long`, or `body is 64 bytes long`).
 5. Signing hash: `M = SHA-256(H_md || H_tx)` (32 bytes).
 6. Sign, hedged: `ML-DSA.Sign(sk, M, ctx = "accumulate/sig/v1")` or
    `slh_sign(SK, M, ctx = "accumulate/sig/slhdsa/v1", addrnd = 32 fresh
@@ -715,8 +715,8 @@ nested `AuthorityEntry` (JSON `authorities`). `AuthorityEntry`: field 1
 ```
 
 `AuthoritySignature` (votes, produced by the network, never by a wallet)
-gains field 9 `Families` (JSON `families`): show it to users as the families
-behind a vote.
+gains field 10 `Families` (JSON `families`), after field 9 `Decision`: show
+it to users as the families behind a vote.
 
 Vectors: every `enc-*` ID in section 13.3. `enc-set-signature-policy-unordered`
 decodes and re-encodes byte for byte; the transaction fails.
@@ -922,6 +922,9 @@ Before submitting on a book with a policy (or a policy change):
 - `UpdateKey` on a page of a policy book is refused (`notAllowed`). Rotate
   with `UpdateKeyPage` and an `update` operation, signed so that the policy
   is met.
+- From `v2-starbase`, `UpdateKey` increases the page version, as
+  `UpdateKeyPage` does; read the page again for `SignerVersion` before the
+  next signature.
 - Show users the book's policy, the numeric threshold and the required
   families separately, and the `families` of votes.
 

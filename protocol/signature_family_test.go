@@ -264,13 +264,13 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 	t.Run("SetSignaturePolicy", func(t *testing.T) {
 		op := &SetSignaturePolicyKeyPageOperation{Accepted: []SignatureFamily{E, M}, Required: []SignatureFamily{M}}
 		require.Equal(t, KeyPageOperationTypeSetSignaturePolicy, op.Type())
-		require.Equal(t, uint64(8), op.Type().GetEnumValue())
+		require.Equal(t, uint64(9), op.Type().GetEnumValue())
 		require.Equal(t, "setSignaturePolicy", op.Type().String())
 		roundTripBinaryAndJSON(t, op, new(SetSignaturePolicyKeyPageOperation))
 
 		b, err := op.MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "0108"+"0201"+"0205"+"0305", hex.EncodeToString(b))
+		require.Equal(t, "0109"+"0201"+"0205"+"0305", hex.EncodeToString(b))
 
 		// Within an UpdateKeyPage
 		body := &UpdateKeyPage{Operation: []KeyPageOperation{op, &SetThresholdKeyPageOperation{Threshold: 2}}}
@@ -280,7 +280,7 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 		empty := new(SetSignaturePolicyKeyPageOperation)
 		b, err = empty.MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "0108", hex.EncodeToString(b))
+		require.Equal(t, "0109", hex.EncodeToString(b))
 	})
 
 	t.Run("Non-canonical sets decode", func(t *testing.T) {
@@ -304,10 +304,15 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 		require.Equal(t, "memo", out.Memo)
 		require.Equal(t, []SignatureFamily{E, M}, out.Families)
 
-		// Memo is field 8 and Families is field 9
+		// Memo is field 8, Decision is field 9 and Families is field 10
 		b, err := (&AuthoritySignature{Memo: "m", Families: []SignatureFamily{M}}).MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "010d"+"08016d"+"0905", hex.EncodeToString(b))
+		require.Equal(t, "010d"+"08016d"+"0a05", hex.EncodeToString(b))
+
+		// With a decision, Families follows it
+		b, err = (&AuthoritySignature{Memo: "m", Decision: &AuthorityDecision{SignerVersion: 1}, Families: []SignatureFamily{M}}).MarshalBinary()
+		require.NoError(t, err)
+		require.Equal(t, "010d"+"08016d"+"09020101"+"0a05", hex.EncodeToString(b))
 
 		j, err := json.Marshal(&sig)
 		require.NoError(t, err)

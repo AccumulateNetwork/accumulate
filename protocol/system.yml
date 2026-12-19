@@ -173,6 +173,11 @@ PartitionAnchor:
     - name: StateTreeAnchor
       description: is the root of the source's state tree (BPT)
       type: hash
+    - name: ExecutorVersion
+      description: is the executor version the source block was executed under, once KourouPatch1 is on
+      type: ExecutorVersion
+      marshal-as: enum
+      optional: true
     # - name: Synthetic
     #   description: lists synthetic transactions produced and received
     #   type: TransactionExchangeLedger
@@ -214,6 +219,10 @@ PartitionSyntheticLedger:
       type: txid
       pointer: true
       repeatable: true
+    - name: LastBlockIndex
+      description: is the source block index of the last anchor executed from the partition. Only set for anchors, once KourouPatch1 is on
+      type: uint
+      optional: true
     # - name: Acknowledged
     #   description: is the maximum sequence number of acknowledged transactions produced for the partition
     #   type: uint
@@ -225,3 +234,21 @@ PartitionExecutorVersion:
     - name: Version
       type: ExecutorVersion
       marshal-as: enum
+
+TransactionOutcome:
+  description: is the outcome of a transaction executed by a partition, from KourouPatch1 on. Its hash is an entry of the outcome chain of the partition's ledger
+  fields:
+    - name: TxID
+      description: is the ID of the transaction
+      type: txid
+      pointer: true
+    - name: Code
+      description: is the status code of the transaction
+      type: errors2.Status
+      marshal-as: enum
+    - name: ResultHash
+      description: is the hash of the transaction result, if it has one
+      type: hash
+    - name: BlockIndex
+      description: is the block that executed the transaction
+      type: uint

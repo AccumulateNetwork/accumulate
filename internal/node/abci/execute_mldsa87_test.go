@@ -102,7 +102,7 @@ func testGatedEnvelopeResult(t *testing.T, env *messaging.Envelope, elem interfa
 	require.NoError(t, err)
 
 	// The same bytes with the gated type (signature type 18 or 19, operation
-	// type 8) replaced by a type no release knows: this binary fails to
+	// type 9) replaced by a type no release knows: this binary fails to
 	// decode them exactly where a release without the type fails to decode
 	// the original
 	elemBytes, err := elem.MarshalBinary()

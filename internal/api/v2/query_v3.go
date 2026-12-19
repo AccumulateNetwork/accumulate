@@ -410,7 +410,10 @@ func sequencedV3[T messaging.Message](r *api.MessageRecord[T], seq *messaging.Se
 							res.Status.Initiator = msg.Payer
 						}
 					case *messaging.BlockAnchor:
-						res.Status.AnchorSigners = append(res.Status.AnchorSigners, msg.Signature.GetPublicKey())
+						// An anchor authorized by a collection proof has no signer
+						if msg.Signature != nil {
+							res.Status.AnchorSigners = append(res.Status.AnchorSigners, msg.Signature.GetPublicKey())
+						}
 					}
 				}
 			}
@@ -463,7 +466,10 @@ func transactionV3[T messaging.Message](r *api.MessageRecord[T], txn *messaging.
 							res.Status.Initiator = msg.Payer
 						}
 					case *messaging.BlockAnchor:
-						res.Status.AnchorSigners = append(res.Status.AnchorSigners, msg.Signature.GetPublicKey())
+						// An anchor authorized by a collection proof has no signer
+						if msg.Signature != nil {
+							res.Status.AnchorSigners = append(res.Status.AnchorSigners, msg.Signature.GetPublicKey())
+						}
 					}
 				}
 			}

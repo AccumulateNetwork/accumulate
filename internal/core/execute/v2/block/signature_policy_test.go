@@ -126,7 +126,7 @@ func (f *voteFixture) record(sig protocol.Signature, path []*url.URL) {
 
 func (f *voteFixture) result() *chain.AuthVote {
 	f.t.Helper()
-	v, err := f.ctx.signerWillVote(f.batch, f.txn, f.page.Url)
+	v, err := f.ctx.signerWillVote(f.batch, f.txn, f.page.Url, nil)
 	require.NoError(f.t, err)
 	return v
 }

@@ -7,13 +7,17 @@
 package block
 
 import (
+	"bytes"
+	"math"
 	"math/big"
 	"strings"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/hash"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -153,6 +157,15 @@ func (x UserSignature) check(batch *database.Batch, ctx *userSigContext) error {
 		return errors.Unauthenticated.WithFormat("invalid signature")
 	}
 
+	// Once the network turns on KourouPatch1, a signature counts only for what
+	// its key holder signed
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		err = x.checkSignedDecision(ctx, sig)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+	}
+
 	// Check the chain ID, if this is an EIP-712 signature
 	err = x.checkChainID(ctx)
 	if err != nil {
@@ -227,6 +240,69 @@ func (UserSignature) unwrapDelegated(ctx *userSigContext) error {
 
 	return nil
 }
+
+// checkSignedDecision checks that the signature's key holder signed what the
+// signature records:
+//
+//   - The Merkle form of a key signature covers its key, signer, signer version
+//     and timestamp, but not its vote, memo or data. A signature that verifies
+//     only in that form is accepted only as an Accept with no memo and no data.
+//   - A transaction hash set in any layer of the signature must be the hash of
+//     the transaction.
+func (UserSignature) checkSignedDecision(ctx *userSigContext, sig protocol.UserSignature) error {
+	txnHash := ctx.transaction.GetHash()
+	for s := protocol.Signature(sig); s != nil; {
+		h := s.GetTransactionHash()
+		if h != ([32]byte{}) && !bytes.Equal(h[:], txnHash) {
+			return errors.BadRequest.WithFormat("signature names transaction %x, not %x", h[:4], txnHash[:4])
+		}
+		d, ok := s.(*protocol.DelegatedSignature)
+		if !ok {
+			break
+		}
+		s = d.Signature
+	}
+
+	memo, data, merkle := signedDecisionFields(ctx.keySig)
+	if !merkle {
+		// Verified over the full metadata, the only form this type has
+		return nil
+	}
+	if ctx.keySig.GetVote() == protocol.VoteTypeAccept && memo == "" && len(data) == 0 {
+		return nil
+	}
+	if sig.Verify(fullFormOnly{sig}, ctx.transaction) {
+		return nil
+	}
+	return errors.BadRequest.WithFormat("a signature in the Merkle form can only accept, with no memo or data")
+}
+
+// signedDecisionFields returns the memo and data of a key signature, and
+// whether its type can be verified in the Merkle form.
+func signedDecisionFields(sig protocol.KeySignature) (memo string, data []byte, merkle bool) {
+	switch s := sig.(type) {
+	case *protocol.LegacyED25519Signature:
+		return "", nil, true
+	case *protocol.ED25519Signature:
+		return s.Memo, s.Data, true
+	case *protocol.RCD1Signature:
+		return s.Memo, s.Data, true
+	case *protocol.BTCSignature:
+		return s.Memo, s.Data, true
+	case *protocol.BTCLegacySignature:
+		return s.Memo, s.Data, true
+	case *protocol.ETHSignature:
+		return s.Memo, s.Data, true
+	}
+	return "", nil, false
+}
+
+// fullFormOnly is a signature that cannot be verified in the Merkle form.
+// Passed as the outer signature to Verify, it makes Verify accept only a
+// signature over the full metadata.
+type fullFormOnly struct{ protocol.UserSignature }
+
+func (fullFormOnly) Initiator() (hash.Hasher, error) { return nil, protocol.ErrCannotInitiate }
 
 func (UserSignature) checkChainID(ctx *userSigContext) error {
 	sig, ok := ctx.keySig.(*protocol.TypedDataSignature)
@@ -355,9 +431,27 @@ func (x UserSignature) verifyCanPay(batch *database.Batch, ctx *userSigContext) 
 	isLocal := ctx.signer.GetUrl().LocalTo(ctx.transaction.Header.Principal)
 	isDirect := ctx.signature.Type() != protocol.SignatureTypeDelegated
 
+	// A post-quantum signature is large, so the signer must hold its full fee,
+	// on every path. This check runs at validation and again at execution
+	// (within the Starbase gate); at execution a failing check fails the
+	// signature message without a charge.
+	pq := x.isPostQuantumFee(ctx)
+
 	if isLocal && isDirect {
 		switch body := ctx.transaction.Body.(type) {
 		case *protocol.AddCredits:
+			// A post-quantum signer must already hold the full fee, even
+			// though the Kourou waiver below means the fee is not charged on
+			// this transaction. A page with only post-quantum keys, or a
+			// post-quantum lite identity, can only be funded by another
+			// party's AddCredits.
+			if pq {
+				err := x.verifySignerHolds(ctx, ctx.fee.AsUInt64())
+				if err != nil {
+					return err
+				}
+			}
+
 			// Buying credits is how an identity gets its first credits, so
 			// the purchase must not itself cost credits. The signature fee is
 			// waived in full: the base fee was already subtracted, but an
@@ -377,17 +471,70 @@ func (x UserSignature) verifyCanPay(batch *database.Batch, ctx *userSigContext) 
 			return x.verifyTokenBalance(batch, ctx, &body.Amount)
 
 		case *protocol.BurnCredits:
+			// A post-quantum signer must hold the full fee, and the burn
+			// amount as well when it burns its own credits
+			if pq {
+				want := ctx.fee.AsUInt64()
+				if x.burnsFromSigner(ctx) {
+					if body.Amount > math.MaxUint64-want {
+						return errors.InsufficientCredits.WithFormat("insufficient credits: the burn amount plus the signature fee overflows")
+					}
+					want += body.Amount
+				}
+				err := x.verifySignerHolds(ctx, want)
+				if err != nil {
+					return err
+				}
+			}
 			return x.verifyCreditBalance(batch, ctx, body.Amount)
 		}
 	}
 
 	// In all other cases, verify the signer has at least 0.01 credits
 	minFee := protocol.FeeSignature.GetEnumValue()
-	if !ctx.signer.CanDebitCredits(minFee) {
+
+	// For a post-quantum signature, validation checks the full signature fee
+	if pq && ctx.fee.AsUInt64() > minFee {
+		minFee = ctx.fee.AsUInt64()
+	}
+	return x.verifySignerHolds(ctx, minFee)
+}
+
+// isPostQuantumFee reports whether validation checks the full fee of the key
+// signature: ML-DSA-87 from V2 Starbase, SLH-DSA-SHAKE-256s from V2 Wallops.
+func (UserSignature) isPostQuantumFee(ctx *userSigContext) bool {
+	switch ctx.keySig.Type() {
+	case protocol.SignatureTypeMLDSA87:
+		return ctx.GetActiveGlobals().ExecutorVersion.V2StarbaseEnabled()
+	case protocol.SignatureTypeSLHDSAShake256s:
+		return ctx.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled()
+	}
+	return false
+}
+
+// burnsFromSigner reports whether a burn debits the signer's own credits: the
+// signer is the principal, or the principal is a lite token account of the
+// signing lite identity.
+func (UserSignature) burnsFromSigner(ctx *userSigContext) bool {
+	principal := ctx.transaction.Header.Principal
+	signer := ctx.signer.GetUrl()
+
+	// Compare account identities, not URLs: a query, fragment or user info
+	// does not make the signer's own account another account
+	if signer.AccountID32() == principal.AccountID32() {
+		return true
+	}
+	return ctx.signer.Type() == protocol.AccountTypeLiteIdentity &&
+		signer.AccountID32() == principal.IdentityAccountID32()
+}
+
+// verifySignerHolds verifies the signer holds at least the given credits.
+func (UserSignature) verifySignerHolds(ctx *userSigContext, amount uint64) error {
+	if !ctx.signer.CanDebitCredits(amount) {
 		return errors.InsufficientCredits.WithFormat(
 			"insufficient credits: have %s, want %s",
 			protocol.FormatAmount(ctx.signer.GetCreditBalance(), protocol.CreditPrecisionPower),
-			protocol.FormatAmount(minFee, protocol.CreditPrecisionPower))
+			protocol.FormatAmount(amount, protocol.CreditPrecisionPower))
 	}
 	return nil
 }
