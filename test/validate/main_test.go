@@ -608,6 +608,10 @@ func (s *ValidationTestSuite) TestMain() {
 	doesNotHaveKey(s.T(), page, key23, SignatureTypeED25519)
 	hasKey(s.T(), page, key24, SignatureTypeED25519)
 
+	// UpdateKey bumps the page version once KourouPatch1 is on, as it is at
+	// the latest version
+	s.Require().Equal(uint64(6), page.Version)
+
 	s.TB.Log("Create an ADI Token Account")
 	st = s.BuildAndSubmitTxnSuccessfully(
 		build.Transaction().For(adi).
@@ -633,14 +637,14 @@ func (s *ValidationTestSuite) TestMain() {
 	st = s.BuildAndSubmitTxnSuccessfully(
 		build.Transaction().For(adi, "tokens").
 			SendTokens(1, AcmePrecisionPower).To(liteAcme).
-			SignWith(adi, "book", "2").Version(5).Timestamp(&s.nonce).PrivateKey(key20))
+			SignWith(adi, "book", "2").Version(6).Timestamp(&s.nonce).PrivateKey(key20))
 	s.StepUntil(
 		Txn(st.TxID).IsPending())
 
 	s.TB.Log("Signing the transaction with the same key does not deliver it")
 	st = s.BuildAndSubmitTxnSuccessfully(
 		build.SignatureForTxID(st.TxID).
-			Url(adi, "book", "2").Version(5).Timestamp(&s.nonce).PrivateKey(key20))
+			Url(adi, "book", "2").Version(6).Timestamp(&s.nonce).PrivateKey(key20))
 	s.StepUntil(
 		Txn(st.TxID).IsPending())
 
@@ -649,7 +653,7 @@ func (s *ValidationTestSuite) TestMain() {
 	s.TB.Log("Sign the pending transaction using the other key")
 	st = s.BuildAndSubmitTxnSuccessfully(
 		build.SignatureForTxID(st.TxID).
-			Url(adi, "book", "2").Version(5).Timestamp(&s.nonce).PrivateKey(key21))
+			Url(adi, "book", "2").Version(6).Timestamp(&s.nonce).PrivateKey(key21))
 	s.StepUntil(
 		Txn(st.TxID).Succeeds(),
 		Txn(st.TxID).Produced().Succeeds())
@@ -657,7 +661,7 @@ func (s *ValidationTestSuite) TestMain() {
 	s.TB.Log("Signing the transaction after it has been delivered fails")
 	st = s.BuildAndSubmitTxn(
 		build.SignatureForTxID(st.TxID).
-			Url(adi, "book", "2").Version(5).Timestamp(&s.nonce).PrivateKey(key22))
+			Url(adi, "book", "2").Version(6).Timestamp(&s.nonce).PrivateKey(key22))
 	s.Equal(errors.Delivered, st.Code)
 
 	var dropped *url.TxID

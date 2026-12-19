@@ -292,9 +292,10 @@ func Test64ByteHeader(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 64, len(b), "Header should be 64 bytes")
 
-	// Initialize
+	// Initialize. A 64-byte header is accepted only before KourouPatch1,
+	// which every version after v2-kourou turns on (see TestHeader64Bytes).
 	g := new(core.GlobalValues)
-	g.ExecutorVersion = ExecutorVersionLatest
+	g.ExecutorVersion = ExecutorVersionV2Kourou
 	sim := NewSim(t,
 		simulator.SimpleNetwork(t.Name(), 3, 3),
 		simulator.GenesisWith(GenesisTime, g),
