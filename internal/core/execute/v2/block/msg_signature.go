@@ -134,7 +134,9 @@ func (x SignatureMessage) Process(batch *database.Batch, ctx *MessageContext) (_
 	// passes the stateless checks a submitted transaction passes, so it cannot
 	// record as pending a transaction that could never execute
 	if err == nil && ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
-		_, err = TransactionMessage{}.validateBodyInBlock(ctx, ctx2.transaction)
+		// Validated as submitted: the signature's context is not the
+		// transaction's
+		_, err = TransactionMessage{}.validateBodyInBlock(ctx, ctx2.transaction, false)
 		if err != nil {
 			err = errors.BadRequest.WithFormat("invalid transaction: %w", err)
 		}

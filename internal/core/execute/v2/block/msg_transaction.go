@@ -80,7 +80,7 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 	}
 
 	// Run stateless validation checks
-	r, err := x.validateBody(ctx, txn.Transaction)
+	r, err := x.validateBody(ctx, txn.Transaction, false)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 // panic would halt the node. It turns a panic in the executor's Validate into
 // an error. The error's text depends only on the transaction's type, not on the
 // panic's value or stack, so every node records the same result.
-func (x TransactionMessage) validateBodyInBlock(ctx *MessageContext, txn *protocol.Transaction) (_ protocol.TransactionResult, err error) {
+func (x TransactionMessage) validateBodyInBlock(ctx *MessageContext, txn *protocol.Transaction, replayed bool) (_ protocol.TransactionResult, err error) {
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -106,11 +106,15 @@ func (x TransactionMessage) validateBodyInBlock(ctx *MessageContext, txn *protoc
 		ctx.Executor.logger.Error("Transaction body validation panicked", "type", txn.Body.Type(), "panic", r)
 		err = errors.BadRequest.WithFormat("validating %v panicked", txn.Body.Type())
 	}()
-	return x.validateBody(ctx, txn)
+	return x.validateBody(ctx, txn, replayed)
 }
 
 // validateBody runs the stateless checks of the transaction's executor.
-func (TransactionMessage) validateBody(ctx *MessageContext, txn *protocol.Transaction) (protocol.TransactionResult, error) {
+// Replayed is true only for a transaction that a network update replays, as
+// the delivery is marked when the transaction is executed (processTransaction),
+// so the checks an executor makes only for a submitted transaction do not
+// refuse it.
+func (TransactionMessage) validateBody(ctx *MessageContext, txn *protocol.Transaction, replayed bool) (protocol.TransactionResult, error) {
 	exec, ok := ctx.Executor.executors[txn.Body.Type()]
 	if !ok {
 		return nil, nil
@@ -119,10 +123,7 @@ func (TransactionMessage) validateBody(ctx *MessageContext, txn *protocol.Transa
 	st := chain.NewStatelessManager(ctx.Executor.Describe, ctx.GetActiveGlobals(), txn, ctx.Executor.logger.With("operation", "Validate"))
 	st.Pretend = true
 
-	// A body a network update replays is internal here as it is when it is
-	// executed (see processTransaction), so the checks the executor makes
-	// only for a submitted transaction do not refuse it
-	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn, Internal: ctx.isWithin(internal.MessageTypeNetworkUpdate)})
+	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn, Internal: replayed})
 	if err != nil {
 		if !errors.Code(err).IsKnownError() {
 			// Assume errors with no code are user errors
@@ -295,7 +296,9 @@ func (x TransactionMessage) Process(batch *database.Batch, ctx *MessageContext) 
 	// cannot record as pending a transaction that could never execute.
 	if err == nil && txn.Transaction.Body.Type().IsUser() &&
 		ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
-		_, err = x.validateBodyInBlock(ctx, txn.Transaction)
+		// Internal as processTransaction marks it, from the transaction's own
+		// context
+		_, err = x.validateBodyInBlock(ctx, txn.Transaction, ctx.isWithin(internal.MessageTypeNetworkUpdate))
 		if err != nil {
 			err = errors.BadRequest.WithFormat("invalid transaction: %w", err)
 		}
