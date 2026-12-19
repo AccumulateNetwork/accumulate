@@ -146,7 +146,7 @@ func TestDelegate_UpdateKeyAddsSideKeyPreservingDelegate(t *testing.T) {
 			For(alice).
 			CreateDataAccount(alice, "data").
 			SignWith(alice, "book", "1").Version(page.Version).Timestamp(&timestamp).PrivateKey(sideKey))
-	sim.StepUntil(Txn(st2.TxID).Completes())
+	sim.StepUntil(Txn(st2.TxID).Succeeds())
 }
 
 // TestDelegate_CannotRepointOwnDelegateAlone verifies that changing which book
