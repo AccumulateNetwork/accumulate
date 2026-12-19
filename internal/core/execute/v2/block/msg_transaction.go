@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"log/slog"
 
+	"gitlab.com/accumulatenetwork/accumulate/internal/core"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/internal"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
@@ -18,6 +19,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/values"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -72,21 +74,9 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 	}
 
 	// Run stateless validation checks
-	exec, ok := ctx.Executor.executors[txn.Transaction.Body.Type()]
-	if !ok {
-		return nil, nil
-	}
-
-	st := chain.NewStatelessManager(ctx.Executor.Describe, ctx.GetActiveGlobals(), txn.Transaction, ctx.Executor.logger.With("operation", "Validate"))
-	st.Pretend = true
-
-	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn.Transaction})
+	r, err := x.validateBody(ctx, txn.Transaction)
 	if err != nil {
-		if !errors.Code(err).IsKnownError() {
-			// Assume errors with no code are user errors
-			return nil, errors.BadRequest.Wrap(err)
-		}
-		return nil, errors.UnknownError.Wrap(err)
+		return nil, err
 	}
 	if r == nil {
 		return nil, nil
@@ -95,6 +85,43 @@ func (x TransactionMessage) Validate(batch *database.Batch, ctx *MessageContext)
 	s.TxID = txn.ID()
 	s.Result = r
 	return s, nil
+}
+
+// validateBodyInBlock runs validateBody for a transaction in a block, where a
+// panic would halt the node. It turns a panic in the executor's Validate into
+// an error. The error's text depends only on the transaction's type, not on the
+// panic's value or stack, so every node records the same result.
+func (x TransactionMessage) validateBodyInBlock(ctx *MessageContext, txn *protocol.Transaction) (_ protocol.TransactionResult, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		ctx.Executor.logger.Error("Transaction body validation panicked", "type", txn.Body.Type(), "panic", r)
+		err = errors.BadRequest.WithFormat("validating %v panicked", txn.Body.Type())
+	}()
+	return x.validateBody(ctx, txn)
+}
+
+// validateBody runs the stateless checks of the transaction's executor.
+func (TransactionMessage) validateBody(ctx *MessageContext, txn *protocol.Transaction) (protocol.TransactionResult, error) {
+	exec, ok := ctx.Executor.executors[txn.Body.Type()]
+	if !ok {
+		return nil, nil
+	}
+
+	st := chain.NewStatelessManager(ctx.Executor.Describe, ctx.GetActiveGlobals(), txn, ctx.Executor.logger.With("operation", "Validate"))
+	st.Pretend = true
+
+	r, err := exec.Validate(st, &chain.Delivery{Transaction: txn})
+	if err != nil {
+		if !errors.Code(err).IsKnownError() {
+			// Assume errors with no code are user errors
+			return nil, errors.BadRequest.Wrap(err)
+		}
+		return nil, errors.UnknownError.Wrap(err)
+	}
+	return r, nil
 }
 
 func (x TransactionMessage) check(batch *database.Batch, ctx *MessageContext, resolve bool) (*messaging.TransactionMessage, error) {
@@ -112,6 +139,9 @@ func (x TransactionMessage) check(batch *database.Batch, ctx *MessageContext, re
 	}
 	if txn.Transaction.BodyIs64Bytes() {
 		return nil, errors.BadRequest.WithFormat("cannot process transaction: body is 64 bytes long")
+	}
+	if txn.Transaction.HeaderIs64Bytes() && isUserSubmitted(ctx, txn.Transaction) && ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil, errors.BadRequest.WithFormat("cannot process transaction: header is 64 bytes long")
 	}
 
 	isRemote := txn.Transaction.Body.Type() == protocol.TransactionTypeRemote
@@ -202,6 +232,17 @@ func (x TransactionMessage) check(batch *database.Batch, ctx *MessageContext, re
 	return txn, nil
 }
 
+// isUserSubmitted reports whether the transaction is one a user submitted, as
+// opposed to one the executor built itself. Synthetic, anchor, and system
+// transactions are built by the executor, and their bodies say so. A network
+// update carries a user body (WriteData, UpdateKeyPage, ...) in a transaction
+// the executor builds for a partition account (see NetworkUpdate.processOld),
+// which is executed within the internal network update message, the same test
+// that marks its delivery as internal (see processTransaction).
+func isUserSubmitted(ctx *MessageContext, txn *protocol.Transaction) bool {
+	return txn.Body.Type().IsUser() && !ctx.isWithin(internal.MessageTypeNetworkUpdate)
+}
+
 func (TransactionMessage) checkWrapper(ctx *MessageContext, txn *protocol.Transaction) error {
 	if ctx.isWithin(internal.MessageTypeMessageIsReady) {
 		return nil
@@ -239,6 +280,18 @@ func (x TransactionMessage) Process(batch *database.Batch, ctx *MessageContext) 
 	// Process the transaction
 	shouldExecute := ctx.shouldExecuteTransaction()
 	txn, err := x.check(batch, ctx, shouldExecute)
+
+	// Once KourouPatch1 is on, a user transaction in a block passes the same
+	// stateless checks as one submitted, before it is recorded, so a block
+	// cannot record as pending a transaction that could never execute.
+	if err == nil && txn.Transaction.Body.Type().IsUser() &&
+		ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		_, err = x.validateBodyInBlock(ctx, txn.Transaction)
+		if err != nil {
+			err = errors.BadRequest.WithFormat("invalid transaction: %w", err)
+		}
+	}
+
 	if err == nil {
 		// Record the message if it is valid and not remote
 		if txn.Transaction.Body.Type() != protocol.TransactionTypeRemote {
@@ -769,18 +822,46 @@ func (x ExpiredTransaction) expireLockedDeposit(batch *database.Batch, ctx *Mess
 		return errors.UnknownError.WithFormat("load locked deposit status: %w", err)
 	}
 
-	// If the transaction was already delivered (released), skip it
-	if status != nil && status.Code == errors.Delivered {
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		// Once the network turns on KourouPatch1, refund a locked deposit that
+		// was delivered and not released. One that failed was refunded when it
+		// failed, and one that was released was paid to the recipient.
+		if status == nil || status.Code != errors.Delivered {
+			return nil
+		}
+		if r, ok := status.Result.(*protocol.SyntheticLockedDepositResult); ok && r.ReleaseTxID != nil {
+			return nil
+		}
+
+		// The expiry event is scheduled no more than PendingMajorBlocks major
+		// blocks out, which can be before the deposit's expiration. Until the
+		// block time passes the expiration the deposit can still be released,
+		// so do not refund it yet: schedule another check instead. This uses
+		// the same clock and comparison as ReleaseLockedOperation.
+		expired, err := lockedDepositHasExpired(batch, ctx, body)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+		if !expired {
+			return rescheduleLockedDepositExpiry(batch, ctx, msg.TxID, body)
+		}
+	} else if status != nil && status.Code == errors.Delivered {
+		// If the transaction was already delivered (released), skip it
 		return nil
 	}
 
 	// Mark the locked deposit as expired
-	err = batch.Transaction(txHash[:]).Status().Put(&protocol.TransactionStatus{
+	expired := &protocol.TransactionStatus{
 		TxID: msg.TxID,
 		Code: errors.Expired,
-	})
+	}
+	err = batch.Transaction(txHash[:]).Status().Put(expired)
 	if err != nil {
 		return errors.UnknownError.WithFormat("update locked deposit status: %w", err)
+	}
+	err = ctx.recordOutcome(batch, expired)
+	if err != nil {
+		return errors.UnknownError.Wrap(err)
 	}
 
 	// Produce refund synthetic transaction back to sender
@@ -799,6 +880,69 @@ func (x ExpiredTransaction) expireLockedDeposit(batch *database.Batch, ctx *Mess
 	}
 
 	ctx.State.MergeTransaction(state)
+
+	// Once the network turns on KourouPatch1, send the refund. Until then it
+	// is not sent.
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		err = TransactionMessage{}.postProcess(batch, ctx.txnWith(txn.Transaction), state, true)
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+	}
+	return nil
+}
+
+// lockedDepositHasExpired returns true if the block time, as recorded in the
+// system ledger, is past the locked deposit's expiration.
+func lockedDepositHasExpired(batch *database.Batch, ctx *MessageContext, body *protocol.SyntheticLockedDeposit) (bool, error) {
+	if body.Expiration == nil {
+		return true, nil
+	}
+	var ledger *protocol.SystemLedger
+	err := batch.Account(ctx.Executor.Describe.Ledger()).Main().GetAs(&ledger)
+	if err != nil {
+		return false, errors.UnknownError.WithFormat("load system ledger: %w", err)
+	}
+	return ledger.Timestamp.After(*body.Expiration), nil
+}
+
+// rescheduleLockedDepositExpiry schedules another expiry check for a locked
+// deposit that has not yet expired. It is scheduled for the major block in
+// which the expiration falls, but no more than PendingMajorBlocks major blocks
+// out; if that is still too early it will be rescheduled again. It is always
+// scheduled for a later major block than the current one.
+func rescheduleLockedDepositExpiry(batch *database.Batch, ctx *MessageContext, id *url.TxID, body *protocol.SyntheticLockedDeposit) error {
+	var anchorLedger *protocol.AnchorLedger
+	err := batch.Account(ctx.Executor.Describe.AnchorPool()).Main().GetAs(&anchorLedger)
+	if err != nil {
+		return errors.UnknownError.WithFormat("load anchor ledger: %w", err)
+	}
+
+	globals := ctx.GetActiveGlobals().Globals
+	max := globals.Limits.PendingMajorBlocks
+	if max == 0 {
+		max = 14
+	}
+
+	var count uint64 = 1
+	schedule, err := core.Cron.Parse(globals.MajorBlockSchedule)
+	if err == nil {
+		now := anchorLedger.MajorBlockTime
+		for count < max && body.Expiration.After(schedule.Next(now)) {
+			now = schedule.Next(now)
+			count++
+		}
+	}
+
+	major := anchorLedger.MajorBlockIndex + count
+	if current, _, ok := ctx.Block.didOpenMajorBlock(); ok && major <= current {
+		major = current + 1
+	}
+
+	err = batch.Account(ctx.Executor.Describe.Ledger()).Events().Major().Pending(major).Add(id)
+	if err != nil {
+		return errors.UnknownError.WithFormat("reschedule locked deposit expiry: %w", err)
+	}
 	return nil
 }
 

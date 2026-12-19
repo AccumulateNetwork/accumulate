@@ -11,6 +11,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
@@ -95,6 +96,18 @@ func (SignatureMessage) check(batch *database.Batch, ctx *MessageContext) (*Sign
 		return nil, errors.BadRequest.WithFormat("cannot sign a %v transaction with a %v message", txn.Body.Type(), sig.Type())
 	}
 
+	// Once KourouPatch1 is on, a signature does not count for a transaction
+	// whose header or body is 64 bytes long, which the transaction message
+	// refuses, so it cannot record such a transaction as pending
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		if txn.HeaderIs64Bytes() {
+			return nil, errors.BadRequest.WithFormat("invalid transaction: header is 64 bytes long")
+		}
+		if txn.BodyIs64Bytes() {
+			return nil, errors.BadRequest.WithFormat("invalid transaction: body is 64 bytes long")
+		}
+	}
+
 	// Use the full transaction ID (since normalization uses unknown.acme)
 	sig.TxID = txn.ID()
 
@@ -116,6 +129,17 @@ func (x SignatureMessage) Process(batch *database.Batch, ctx *MessageContext) (_
 
 	// Process the message
 	ctx2, err := x.check(batch, ctx)
+
+	// Once KourouPatch1 is on, a signature counts only for a transaction that
+	// passes the stateless checks a submitted transaction passes, so it cannot
+	// record as pending a transaction that could never execute
+	if err == nil && ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		_, err = TransactionMessage{}.validateBodyInBlock(ctx, ctx2.transaction)
+		if err != nil {
+			err = errors.BadRequest.WithFormat("invalid transaction: %w", err)
+		}
+	}
+
 	if err == nil {
 		_, err = ctx.callSignatureExecutor(batch, ctx2)
 	}

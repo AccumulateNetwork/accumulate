@@ -7,10 +7,14 @@
 package block
 
 import (
+	"strings"
+
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/internal"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
@@ -51,7 +55,41 @@ func (AuthoritySignature) check(batch *database.Batch, ctx *SignatureContext) (*
 		return nil, errors.BadRequest.WithFormat("a non-synthetic message cannot carry an %v signature", ctx.signature.Type())
 	}
 
+	// Once the network turns on KourouPatch1, an authority's vote is accepted
+	// only from the partition the authority routes to, which is where it was
+	// produced
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		source, ok := voteSource(ctx.MessageContext)
+		if !ok {
+			return nil, errors.BadRequest.WithFormat("%v signature has no authenticated source", ctx.signature.Type())
+		}
+		want, err := ctx.Executor.Router.RouteAccount(sig.Authority)
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("route %v: %w", sig.Authority, err)
+		}
+		got, ok := protocol.ParsePartitionUrl(source)
+		if !ok || !strings.EqualFold(got, want) {
+			return nil, errors.Unauthorized.WithFormat("a vote of %v cannot come from %v", sig.Authority, source)
+		}
+	}
+
 	return sig, nil
+}
+
+// voteSource returns the partition that sent a vote: the source of the nearest
+// enclosing sequenced message, whose signature and proof the synthetic message
+// executor verified, or this partition for a vote it produced for itself. It
+// returns false if there is neither.
+func voteSource(m *MessageContext) (*url.URL, bool) {
+	for p := m; p != nil; p = p.parent {
+		switch msg := p.message.(type) {
+		case *messaging.SequencedMessage:
+			return msg.Source, msg.Source != nil
+		case *internal.PseudoSynthetic:
+			return m.Executor.Describe.PartitionUrl().URL, true
+		}
+	}
+	return nil, false
 }
 
 func (x AuthoritySignature) Process(batch *database.Batch, ctx *SignatureContext) (_ *protocol.TransactionStatus, err error) {

@@ -48,7 +48,7 @@ func (NetworkUpdate) check(batch *database.Batch, ctx *MessageContext, msg *mess
 		return errors.BadRequest.WithFormat("cannot execute %v outside of a synthetic message", msg.Type())
 	}
 
-	return nil
+	return ctx.requireFromDirectory()
 }
 
 func (x NetworkUpdate) Process(batch *database.Batch, ctx *MessageContext) (_ *protocol.TransactionStatus, err error) {

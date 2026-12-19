@@ -129,6 +129,24 @@ type AnnotatedReceipt struct {
 	extraData   []byte
 }
 
+// AuthorityDecision is the state of the signer that decided an authority's vote, when it voted.
+type AuthorityDecision struct {
+	fieldsSet []bool
+	// SignerVersion is the version of the signer.
+	SignerVersion uint64 `json:"signerVersion,omitempty" form:"signerVersion" query:"signerVersion" validate:"required"`
+	// KeyCount is the number of keys of the signer.
+	KeyCount uint64 `json:"keyCount,omitempty" form:"keyCount" query:"keyCount" validate:"required"`
+	// AcceptThreshold is the accept threshold of the signer.
+	AcceptThreshold uint64 `json:"acceptThreshold,omitempty" form:"acceptThreshold" query:"acceptThreshold" validate:"required"`
+	// RejectThreshold is the reject threshold of the signer, if set.
+	RejectThreshold uint64 `json:"rejectThreshold,omitempty" form:"rejectThreshold" query:"rejectThreshold" validate:"required"`
+	// ResponseThreshold is the response threshold of the signer, if set.
+	ResponseThreshold uint64 `json:"responseThreshold,omitempty" form:"responseThreshold" query:"responseThreshold" validate:"required"`
+	// Signatures are the hashes of the signer's active signatures that were counted.
+	Signatures [][32]byte `json:"signatures,omitempty" form:"signatures" query:"signatures" validate:"required"`
+	extraData  []byte
+}
+
 type AuthorityEntry struct {
 	fieldsSet []bool
 	Url       *url.URL `json:"url,omitempty" form:"url" query:"url" validate:"required"`
@@ -152,6 +170,8 @@ type AuthoritySignature struct {
 	Cause     *url.TxID  `json:"cause,omitempty" form:"cause" query:"cause" validate:"required"`
 	Delegator []*url.URL `json:"delegator,omitempty" form:"delegator" query:"delegator" validate:"required"`
 	Memo      string     `json:"memo,omitempty" form:"memo" query:"memo"`
+	// Decision records the state of the signer that decided the vote, once KourouPatch1 is on.
+	Decision  *AuthorityDecision `json:"decision,omitempty" form:"decision" query:"decision"`
 	extraData []byte
 }
 
@@ -460,7 +480,9 @@ type IndexEntry struct {
 	BlockTime *time.Time `json:"blockTime,omitempty" form:"blockTime" query:"blockTime" validate:"required"`
 	// RootIndexIndex is the index of the root anchor index chain entry. Only include when indexing the anchor ledger for a major block.
 	RootIndexIndex uint64 `json:"rootIndexIndex,omitempty" form:"rootIndexIndex" query:"rootIndexIndex" validate:"required"`
-	extraData      []byte
+	// ExecutorVersion is the executor version the block was executed under. Only include when indexing the root anchor chain, once KourouPatch1 is on.
+	ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty" form:"executorVersion" query:"executorVersion"`
+	extraData       []byte
 }
 
 // InternalSignature is used for internally produced transactions.
@@ -628,7 +650,9 @@ type NetworkGlobals struct {
 	Limits            *NetworkLimits `json:"limits,omitempty" form:"limits" query:"limits" validate:"required"`
 	// BlockInterval the cadence the network produces blocks at; declared when the network is deployed and recorded here, so a node paces from network state rather than its own configuration.
 	BlockInterval time.Duration `json:"blockInterval,omitempty" form:"blockInterval" query:"blockInterval" validate:"required"`
-	extraData     []byte
+	// KourouPatch is the level of the changes made after v2-kourou that the network has turned on. Zero is v2-kourou as first released. Every later executor version includes every level.
+	KourouPatch uint64 `json:"kourouPatch,omitempty" form:"kourouPatch" query:"kourouPatch"`
+	extraData   []byte
 }
 
 type NetworkLimits struct {
@@ -681,6 +705,8 @@ type PartitionAnchor struct {
 	RootChainAnchor [32]byte `json:"rootChainAnchor,omitempty" form:"rootChainAnchor" query:"rootChainAnchor" validate:"required"`
 	// StateTreeAnchor is the root of the source's state tree (BPT).
 	StateTreeAnchor [32]byte `json:"stateTreeAnchor,omitempty" form:"stateTreeAnchor" query:"stateTreeAnchor" validate:"required"`
+	// ExecutorVersion is the executor version the source block was executed under, once KourouPatch1 is on.
+	ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty" form:"executorVersion" query:"executorVersion"`
 	extraData       []byte
 }
 
@@ -730,8 +756,10 @@ type PartitionSyntheticLedger struct {
 	// Delivered is the maximum sequence number of delivered transactions received from the partition.
 	Delivered uint64 `json:"delivered,omitempty" form:"delivered" query:"delivered" validate:"required"`
 	// Pending is the transaction hashes of transactions received out of order.
-	Pending   []*url.TxID `json:"pending,omitempty" form:"pending" query:"pending" validate:"required"`
-	extraData []byte
+	Pending []*url.TxID `json:"pending,omitempty" form:"pending" query:"pending" validate:"required"`
+	// LastBlockIndex is the source block index of the last anchor executed from the partition. Only set for anchors, once KourouPatch1 is on.
+	LastBlockIndex uint64 `json:"lastBlockIndex,omitempty" form:"lastBlockIndex" query:"lastBlockIndex"`
+	extraData      []byte
 }
 
 type PendingTransactionGCOperation struct {
@@ -1097,6 +1125,20 @@ type TransactionHeader struct {
 	// HashLock locks the synthetic output until preimage is revealed or expiration.
 	HashLock  *HashLockOptions `json:"hashLock,omitempty" form:"hashLock" query:"hashLock"`
 	extraData []byte
+}
+
+// TransactionOutcome is the outcome of a transaction executed by a partition, from KourouPatch1 on. Its hash is an entry of the outcome chain of the partition's ledger.
+type TransactionOutcome struct {
+	fieldsSet []bool
+	// TxID is the ID of the transaction.
+	TxID *url.TxID `json:"txID,omitempty" form:"txID" query:"txID" validate:"required"`
+	// Code is the status code of the transaction.
+	Code errors2.Status `json:"code,omitempty" form:"code" query:"code" validate:"required"`
+	// ResultHash is the hash of the transaction result, if it has one.
+	ResultHash [32]byte `json:"resultHash,omitempty" form:"resultHash" query:"resultHash" validate:"required"`
+	// BlockIndex is the block that executed the transaction.
+	BlockIndex uint64 `json:"blockIndex,omitempty" form:"blockIndex" query:"blockIndex" validate:"required"`
+	extraData  []byte
 }
 
 type TransactionResultSet struct {
@@ -1682,6 +1724,29 @@ func (v *AnnotatedReceipt) Copy() *AnnotatedReceipt {
 
 func (v *AnnotatedReceipt) CopyAsInterface() interface{} { return v.Copy() }
 
+func (v *AuthorityDecision) Copy() *AuthorityDecision {
+	u := new(AuthorityDecision)
+
+	u.SignerVersion = v.SignerVersion
+	u.KeyCount = v.KeyCount
+	u.AcceptThreshold = v.AcceptThreshold
+	u.RejectThreshold = v.RejectThreshold
+	u.ResponseThreshold = v.ResponseThreshold
+	u.Signatures = make([][32]byte, len(v.Signatures))
+	for i, v := range v.Signatures {
+		v := v
+		u.Signatures[i] = v
+	}
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *AuthorityDecision) CopyAsInterface() interface{} { return v.Copy() }
+
 func (v *AuthorityEntry) Copy() *AuthorityEntry {
 	u := new(AuthorityEntry)
 
@@ -1723,6 +1788,9 @@ func (v *AuthoritySignature) Copy() *AuthoritySignature {
 		}
 	}
 	u.Memo = v.Memo
+	if v.Decision != nil {
+		u.Decision = (v.Decision).Copy()
+	}
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2394,6 +2462,7 @@ func (v *IndexEntry) Copy() *IndexEntry {
 		*u.BlockTime = *v.BlockTime
 	}
 	u.RootIndexIndex = v.RootIndexIndex
+	u.ExecutorVersion = v.ExecutorVersion
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2742,6 +2811,7 @@ func (v *NetworkGlobals) Copy() *NetworkGlobals {
 		u.Limits = (v.Limits).Copy()
 	}
 	u.BlockInterval = v.BlockInterval
+	u.KourouPatch = v.KourouPatch
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2823,6 +2893,7 @@ func (v *PartitionAnchor) Copy() *PartitionAnchor {
 	u.RootChainIndex = v.RootChainIndex
 	u.RootChainAnchor = v.RootChainAnchor
 	u.StateTreeAnchor = v.StateTreeAnchor
+	u.ExecutorVersion = v.ExecutorVersion
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -2919,6 +2990,7 @@ func (v *PartitionSyntheticLedger) Copy() *PartitionSyntheticLedger {
 			u.Pending[i] = v
 		}
 	}
+	u.LastBlockIndex = v.LastBlockIndex
 	if len(v.extraData) > 0 {
 		u.extraData = make([]byte, len(v.extraData))
 		copy(u.extraData, v.extraData)
@@ -3700,6 +3772,25 @@ func (v *TransactionHeader) Copy() *TransactionHeader {
 
 func (v *TransactionHeader) CopyAsInterface() interface{} { return v.Copy() }
 
+func (v *TransactionOutcome) Copy() *TransactionOutcome {
+	u := new(TransactionOutcome)
+
+	if v.TxID != nil {
+		u.TxID = v.TxID
+	}
+	u.Code = v.Code
+	u.ResultHash = v.ResultHash
+	u.BlockIndex = v.BlockIndex
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *TransactionOutcome) CopyAsInterface() interface{} { return v.Copy() }
+
 func (v *TransactionResultSet) Copy() *TransactionResultSet {
 	u := new(TransactionResultSet)
 
@@ -4277,6 +4368,34 @@ func (v *AnnotatedReceipt) Equal(u *AnnotatedReceipt) bool {
 	return true
 }
 
+func (v *AuthorityDecision) Equal(u *AuthorityDecision) bool {
+	if !(v.SignerVersion == u.SignerVersion) {
+		return false
+	}
+	if !(v.KeyCount == u.KeyCount) {
+		return false
+	}
+	if !(v.AcceptThreshold == u.AcceptThreshold) {
+		return false
+	}
+	if !(v.RejectThreshold == u.RejectThreshold) {
+		return false
+	}
+	if !(v.ResponseThreshold == u.ResponseThreshold) {
+		return false
+	}
+	if len(v.Signatures) != len(u.Signatures) {
+		return false
+	}
+	for i := range v.Signatures {
+		if !(v.Signatures[i] == u.Signatures[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
 func (v *AuthorityEntry) Equal(u *AuthorityEntry) bool {
 	switch {
 	case v.Url == u.Url:
@@ -4338,6 +4457,14 @@ func (v *AuthoritySignature) Equal(u *AuthoritySignature) bool {
 		}
 	}
 	if !(v.Memo == u.Memo) {
+		return false
+	}
+	switch {
+	case v.Decision == u.Decision:
+		// equal
+	case v.Decision == nil || u.Decision == nil:
+		return false
+	case !((v.Decision).Equal(u.Decision)):
 		return false
 	}
 
@@ -5031,6 +5158,9 @@ func (v *IndexEntry) Equal(u *IndexEntry) bool {
 	if !(v.RootIndexIndex == u.RootIndexIndex) {
 		return false
 	}
+	if !(v.ExecutorVersion == u.ExecutorVersion) {
+		return false
+	}
 
 	return true
 }
@@ -5419,6 +5549,9 @@ func (v *NetworkGlobals) Equal(u *NetworkGlobals) bool {
 	if !(v.BlockInterval == u.BlockInterval) {
 		return false
 	}
+	if !(v.KourouPatch == u.KourouPatch) {
+		return false
+	}
 
 	return true
 }
@@ -5503,6 +5636,9 @@ func (v *PartitionAnchor) Equal(u *PartitionAnchor) bool {
 		return false
 	}
 	if !(v.StateTreeAnchor == u.StateTreeAnchor) {
+		return false
+	}
+	if !(v.ExecutorVersion == u.ExecutorVersion) {
 		return false
 	}
 
@@ -5604,6 +5740,9 @@ func (v *PartitionSyntheticLedger) Equal(u *PartitionSyntheticLedger) bool {
 		if !((v.Pending[i]).Equal(u.Pending[i])) {
 			return false
 		}
+	}
+	if !(v.LastBlockIndex == u.LastBlockIndex) {
+		return false
 	}
 
 	return true
@@ -6408,6 +6547,28 @@ func (v *TransactionHeader) Equal(u *TransactionHeader) bool {
 	case v.HashLock == nil || u.HashLock == nil:
 		return false
 	case !((v.HashLock).Equal(u.HashLock)):
+		return false
+	}
+
+	return true
+}
+
+func (v *TransactionOutcome) Equal(u *TransactionOutcome) bool {
+	switch {
+	case v.TxID == u.TxID:
+		// equal
+	case v.TxID == nil || u.TxID == nil:
+		return false
+	case !((v.TxID).Equal(u.TxID)):
+		return false
+	}
+	if !(v.Code == u.Code) {
+		return false
+	}
+	if !(v.ResultHash == u.ResultHash) {
+		return false
+	}
+	if !(v.BlockIndex == u.BlockIndex) {
 		return false
 	}
 
@@ -7594,6 +7755,102 @@ func (v *AnnotatedReceipt) IsValid() error {
 	}
 }
 
+var fieldNames_AuthorityDecision = []string{
+	1: "SignerVersion",
+	2: "KeyCount",
+	3: "AcceptThreshold",
+	4: "RejectThreshold",
+	5: "ResponseThreshold",
+	6: "Signatures",
+}
+
+func (v *AuthorityDecision) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.SignerVersion == 0) {
+		writer.WriteUint(1, v.SignerVersion)
+	}
+	if !(v.KeyCount == 0) {
+		writer.WriteUint(2, v.KeyCount)
+	}
+	if !(v.AcceptThreshold == 0) {
+		writer.WriteUint(3, v.AcceptThreshold)
+	}
+	if !(v.RejectThreshold == 0) {
+		writer.WriteUint(4, v.RejectThreshold)
+	}
+	if !(v.ResponseThreshold == 0) {
+		writer.WriteUint(5, v.ResponseThreshold)
+	}
+	if !(len(v.Signatures) == 0) {
+		for _, v := range v.Signatures {
+			writer.WriteHash(6, &v)
+		}
+	}
+
+	_, _, err := writer.Reset(fieldNames_AuthorityDecision)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *AuthorityDecision) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field SignerVersion is missing")
+	} else if v.SignerVersion == 0 {
+		errs = append(errs, "field SignerVersion is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field KeyCount is missing")
+	} else if v.KeyCount == 0 {
+		errs = append(errs, "field KeyCount is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field AcceptThreshold is missing")
+	} else if v.AcceptThreshold == 0 {
+		errs = append(errs, "field AcceptThreshold is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field RejectThreshold is missing")
+	} else if v.RejectThreshold == 0 {
+		errs = append(errs, "field RejectThreshold is not set")
+	}
+	if len(v.fieldsSet) > 4 && !v.fieldsSet[4] {
+		errs = append(errs, "field ResponseThreshold is missing")
+	} else if v.ResponseThreshold == 0 {
+		errs = append(errs, "field ResponseThreshold is not set")
+	}
+	if len(v.fieldsSet) > 5 && !v.fieldsSet[5] {
+		errs = append(errs, "field Signatures is missing")
+	} else if len(v.Signatures) == 0 {
+		errs = append(errs, "field Signatures is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
 var fieldNames_AuthorityEntry = []string{
 	1: "Url",
 	2: "Disabled",
@@ -7661,6 +7918,7 @@ var fieldNames_AuthoritySignature = []string{
 	6: "Cause",
 	7: "Delegator",
 	8: "Memo",
+	9: "Decision",
 }
 
 func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
@@ -7696,6 +7954,9 @@ func (v *AuthoritySignature) MarshalBinary() ([]byte, error) {
 	}
 	if !(len(v.Memo) == 0) {
 		writer.WriteString(8, v.Memo)
+	}
+	if !(v.Decision == nil) {
+		writer.WriteValue(9, v.Decision.MarshalBinary)
 	}
 
 	_, _, err := writer.Reset(fieldNames_AuthoritySignature)
@@ -9904,6 +10165,7 @@ var fieldNames_IndexEntry = []string{
 	3: "BlockIndex",
 	4: "BlockTime",
 	5: "RootIndexIndex",
+	6: "ExecutorVersion",
 }
 
 func (v *IndexEntry) MarshalBinary() ([]byte, error) {
@@ -9930,6 +10192,9 @@ func (v *IndexEntry) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.RootIndexIndex == 0) {
 		writer.WriteUint(5, v.RootIndexIndex)
+	}
+	if !(v.ExecutorVersion == 0) {
+		writer.WriteEnum(6, v.ExecutorVersion)
 	}
 
 	_, _, err := writer.Reset(fieldNames_IndexEntry)
@@ -11166,6 +11431,7 @@ var fieldNames_NetworkGlobals = []string{
 	5: "FeeSchedule",
 	6: "Limits",
 	7: "BlockInterval",
+	8: "KourouPatch",
 }
 
 func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
@@ -11198,6 +11464,9 @@ func (v *NetworkGlobals) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		writer.WriteDuration(7, v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		writer.WriteUint(8, v.KourouPatch)
 	}
 
 	_, _, err := writer.Reset(fieldNames_NetworkGlobals)
@@ -11496,6 +11765,7 @@ var fieldNames_PartitionAnchor = []string{
 	4: "RootChainIndex",
 	5: "RootChainAnchor",
 	6: "StateTreeAnchor",
+	7: "ExecutorVersion",
 }
 
 func (v *PartitionAnchor) MarshalBinary() ([]byte, error) {
@@ -11525,6 +11795,9 @@ func (v *PartitionAnchor) MarshalBinary() ([]byte, error) {
 	}
 	if !(v.StateTreeAnchor == ([32]byte{})) {
 		writer.WriteHash(6, &v.StateTreeAnchor)
+	}
+	if !(v.ExecutorVersion == 0) {
+		writer.WriteEnum(7, v.ExecutorVersion)
 	}
 
 	_, _, err := writer.Reset(fieldNames_PartitionAnchor)
@@ -11839,6 +12112,7 @@ var fieldNames_PartitionSyntheticLedger = []string{
 	3: "Received",
 	4: "Delivered",
 	5: "Pending",
+	6: "LastBlockIndex",
 }
 
 func (v *PartitionSyntheticLedger) MarshalBinary() ([]byte, error) {
@@ -11867,6 +12141,9 @@ func (v *PartitionSyntheticLedger) MarshalBinary() ([]byte, error) {
 		for _, v := range v.Pending {
 			writer.WriteTxid(5, v)
 		}
+	}
+	if !(v.LastBlockIndex == 0) {
+		writer.WriteUint(6, v.LastBlockIndex)
 	}
 
 	_, _, err := writer.Reset(fieldNames_PartitionSyntheticLedger)
@@ -14600,6 +14877,82 @@ func (v *TransactionHeader) IsValid() error {
 	}
 }
 
+var fieldNames_TransactionOutcome = []string{
+	1: "TxID",
+	2: "Code",
+	3: "ResultHash",
+	4: "BlockIndex",
+}
+
+func (v *TransactionOutcome) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.TxID == nil) {
+		writer.WriteTxid(1, v.TxID)
+	}
+	if !(v.Code == 0) {
+		writer.WriteEnum(2, v.Code)
+	}
+	if !(v.ResultHash == ([32]byte{})) {
+		writer.WriteHash(3, &v.ResultHash)
+	}
+	if !(v.BlockIndex == 0) {
+		writer.WriteUint(4, v.BlockIndex)
+	}
+
+	_, _, err := writer.Reset(fieldNames_TransactionOutcome)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *TransactionOutcome) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field TxID is missing")
+	} else if v.TxID == nil {
+		errs = append(errs, "field TxID is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field Code is missing")
+	} else if v.Code == 0 {
+		errs = append(errs, "field Code is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field ResultHash is missing")
+	} else if v.ResultHash == ([32]byte{}) {
+		errs = append(errs, "field ResultHash is not set")
+	}
+	if len(v.fieldsSet) > 3 && !v.fieldsSet[3] {
+		errs = append(errs, "field BlockIndex is missing")
+	} else if v.BlockIndex == 0 {
+		errs = append(errs, "field BlockIndex is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
 var fieldNames_TransactionResultSet = []string{
 	1: "Results",
 }
@@ -16231,6 +16584,48 @@ func (v *AnnotatedReceipt) UnmarshalBinaryFrom(rd io.Reader) error {
 	return nil
 }
 
+func (v *AuthorityDecision) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *AuthorityDecision) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadUint(1); ok {
+		v.SignerVersion = x
+	}
+	if x, ok := reader.ReadUint(2); ok {
+		v.KeyCount = x
+	}
+	if x, ok := reader.ReadUint(3); ok {
+		v.AcceptThreshold = x
+	}
+	if x, ok := reader.ReadUint(4); ok {
+		v.RejectThreshold = x
+	}
+	if x, ok := reader.ReadUint(5); ok {
+		v.ResponseThreshold = x
+	}
+	for {
+		if x, ok := reader.ReadHash(6); ok {
+			v.Signatures = append(v.Signatures, *x)
+		} else {
+			break
+		}
+	}
+
+	seen, err := reader.Reset(fieldNames_AuthorityDecision)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *AuthorityEntry) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -16300,6 +16695,9 @@ func (v *AuthoritySignature) UnmarshalFieldsFrom(reader *encoding.Reader) error 
 	}
 	if x, ok := reader.ReadString(8); ok {
 		v.Memo = x
+	}
+	if x := new(AuthorityDecision); reader.ReadValue(9, x.UnmarshalBinaryFrom) {
+		v.Decision = x
 	}
 
 	seen, err := reader.Reset(fieldNames_AuthoritySignature)
@@ -17620,6 +18018,9 @@ func (v *IndexEntry) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadUint(5); ok {
 		v.RootIndexIndex = x
 	}
+	if x := new(ExecutorVersion); reader.ReadEnum(6, x) {
+		v.ExecutorVersion = *x
+	}
 
 	seen, err := reader.Reset(fieldNames_IndexEntry)
 	if err != nil {
@@ -18296,6 +18697,9 @@ func (v *NetworkGlobals) UnmarshalBinaryFrom(rd io.Reader) error {
 	if x, ok := reader.ReadDuration(7); ok {
 		v.BlockInterval = x
 	}
+	if x, ok := reader.ReadUint(8); ok {
+		v.KourouPatch = x
+	}
 
 	seen, err := reader.Reset(fieldNames_NetworkGlobals)
 	if err != nil {
@@ -18451,6 +18855,9 @@ func (v *PartitionAnchor) UnmarshalBinaryFrom(rd io.Reader) error {
 	}
 	if x, ok := reader.ReadHash(6); ok {
 		v.StateTreeAnchor = *x
+	}
+	if x := new(ExecutorVersion); reader.ReadEnum(7, x) {
+		v.ExecutorVersion = *x
 	}
 
 	seen, err := reader.Reset(fieldNames_PartitionAnchor)
@@ -18612,6 +19019,9 @@ func (v *PartitionSyntheticLedger) UnmarshalBinaryFrom(rd io.Reader) error {
 		} else {
 			break
 		}
+	}
+	if x, ok := reader.ReadUint(6); ok {
+		v.LastBlockIndex = x
 	}
 
 	seen, err := reader.Reset(fieldNames_PartitionSyntheticLedger)
@@ -20199,6 +20609,38 @@ func (v *TransactionHeader) UnmarshalBinaryFrom(rd io.Reader) error {
 	return nil
 }
 
+func (v *TransactionOutcome) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *TransactionOutcome) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x, ok := reader.ReadTxid(1); ok {
+		v.TxID = x
+	}
+	if x := new(errors2.Status); reader.ReadEnum(2, x) {
+		v.Code = *x
+	}
+	if x, ok := reader.ReadHash(3); ok {
+		v.ResultHash = *x
+	}
+	if x, ok := reader.ReadUint(4); ok {
+		v.BlockIndex = x
+	}
+
+	seen, err := reader.Reset(fieldNames_TransactionOutcome)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *TransactionResultSet) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -20982,6 +21424,15 @@ func init() {
 	}, "AnnotatedReceipt", "annotatedReceipt")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("signerVersion", "uint64"),
+		encoding.NewTypeField("keyCount", "uint64"),
+		encoding.NewTypeField("acceptThreshold", "uint64"),
+		encoding.NewTypeField("rejectThreshold", "uint64"),
+		encoding.NewTypeField("responseThreshold", "uint64"),
+		encoding.NewTypeField("signatures", "bytes32[]"),
+	}, "AuthorityDecision", "authorityDecision")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("url", "string"),
 		encoding.NewTypeField("disabled", "bool"),
 	}, "AuthorityEntry", "authorityEntry")
@@ -20995,6 +21446,7 @@ func init() {
 		encoding.NewTypeField("cause", "string"),
 		encoding.NewTypeField("delegator", "string[]"),
 		encoding.NewTypeField("memo", "string"),
+		encoding.NewTypeField("decision", "AuthorityDecision"),
 	}, "AuthoritySignature", "authoritySignature")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21045,6 +21497,7 @@ func init() {
 		encoding.NewTypeField("rootChainIndex", "uint64"),
 		encoding.NewTypeField("rootChainAnchor", "bytes32"),
 		encoding.NewTypeField("stateTreeAnchor", "bytes32"),
+		encoding.NewTypeField("executorVersion", "string"),
 		encoding.NewTypeField("acmeBurnt", "uint256"),
 	}, "BlockValidatorAnchor", "blockValidatorAnchor")
 
@@ -21142,6 +21595,7 @@ func init() {
 		encoding.NewTypeField("rootChainIndex", "uint64"),
 		encoding.NewTypeField("rootChainAnchor", "bytes32"),
 		encoding.NewTypeField("stateTreeAnchor", "bytes32"),
+		encoding.NewTypeField("executorVersion", "string"),
 		encoding.NewTypeField("updates", "NetworkAccountUpdate[]"),
 		encoding.NewTypeField("receipts", "PartitionAnchorReceipt[]"),
 		encoding.NewTypeField("makeMajorBlock", "uint64"),
@@ -21245,6 +21699,7 @@ func init() {
 		encoding.NewTypeField("blockIndex", "uint64"),
 		encoding.NewTypeField("blockTime", "string"),
 		encoding.NewTypeField("rootIndexIndex", "uint64"),
+		encoding.NewTypeField("executorVersion", "string"),
 	}, "IndexEntry", "indexEntry")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21377,6 +21832,7 @@ func init() {
 		encoding.NewTypeField("feeSchedule", "FeeSchedule"),
 		encoding.NewTypeField("limits", "NetworkLimits"),
 		encoding.NewTypeField("blockInterval", "string"),
+		encoding.NewTypeField("kourouPatch", "uint64"),
 	}, "NetworkGlobals", "networkGlobals")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21407,6 +21863,7 @@ func init() {
 		encoding.NewTypeField("rootChainIndex", "uint64"),
 		encoding.NewTypeField("rootChainAnchor", "bytes32"),
 		encoding.NewTypeField("stateTreeAnchor", "bytes32"),
+		encoding.NewTypeField("executorVersion", "string"),
 	}, "PartitionAnchor", "partitionAnchor")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21438,6 +21895,7 @@ func init() {
 		encoding.NewTypeField("received", "uint64"),
 		encoding.NewTypeField("delivered", "uint64"),
 		encoding.NewTypeField("pending", "string[]"),
+		encoding.NewTypeField("lastBlockIndex", "uint64"),
 	}, "PartitionSyntheticLedger", "partitionSyntheticLedger")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -21739,6 +22197,13 @@ func init() {
 		encoding.NewTypeField("authorities", "string[]"),
 		encoding.NewTypeField("hashLock", "HashLockOptions"),
 	}, "TransactionHeader", "transactionHeader")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("txID", "string"),
+		encoding.NewTypeField("code", "string"),
+		encoding.NewTypeField("resultHash", "bytes32"),
+		encoding.NewTypeField("blockIndex", "uint64"),
+	}, "TransactionOutcome", "transactionOutcome")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("results", "TransactionStatus[]"),
@@ -22077,6 +22542,41 @@ func (v *AnchorMetadata) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&u)
 }
 
+func (v *AuthorityDecision) MarshalJSON() ([]byte, error) {
+	u := struct {
+		SignerVersion     uint64                     `json:"signerVersion,omitempty"`
+		KeyCount          uint64                     `json:"keyCount,omitempty"`
+		AcceptThreshold   uint64                     `json:"acceptThreshold,omitempty"`
+		RejectThreshold   uint64                     `json:"rejectThreshold,omitempty"`
+		ResponseThreshold uint64                     `json:"responseThreshold,omitempty"`
+		Signatures        encoding.JsonList[*string] `json:"signatures,omitempty"`
+		ExtraData         *string                    `json:"$epilogue,omitempty"`
+	}{}
+	if !(v.SignerVersion == 0) {
+		u.SignerVersion = v.SignerVersion
+	}
+	if !(v.KeyCount == 0) {
+		u.KeyCount = v.KeyCount
+	}
+	if !(v.AcceptThreshold == 0) {
+		u.AcceptThreshold = v.AcceptThreshold
+	}
+	if !(v.RejectThreshold == 0) {
+		u.RejectThreshold = v.RejectThreshold
+	}
+	if !(v.ResponseThreshold == 0) {
+		u.ResponseThreshold = v.ResponseThreshold
+	}
+	if !(len(v.Signatures) == 0) {
+		u.Signatures = make(encoding.JsonList[*string], len(v.Signatures))
+		for i, x := range v.Signatures {
+			u.Signatures[i] = encoding.ChainToJSON(&x)
+		}
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
 func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 	u := struct {
 		Type      SignatureType               `json:"type"`
@@ -22087,6 +22587,7 @@ func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 		Cause     *url.TxID                   `json:"cause,omitempty"`
 		Delegator encoding.JsonList[*url.URL] `json:"delegator,omitempty"`
 		Memo      string                      `json:"memo,omitempty"`
+		Decision  *AuthorityDecision          `json:"decision,omitempty"`
 		ExtraData *string                     `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -22110,6 +22611,9 @@ func (v *AuthoritySignature) MarshalJSON() ([]byte, error) {
 	}
 	if !(len(v.Memo) == 0) {
 		u.Memo = v.Memo
+	}
+	if !(v.Decision == nil) {
+		u.Decision = v.Decision
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -22242,6 +22746,7 @@ func (v *BlockValidatorAnchor) MarshalJSON() ([]byte, error) {
 		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
 		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
 		AcmeBurnt       *string         `json:"acmeBurnt,omitempty"`
 		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
@@ -22263,6 +22768,9 @@ func (v *BlockValidatorAnchor) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.PartitionAnchor.StateTreeAnchor == ([32]byte{})) {
 		u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	}
+	if !(v.PartitionAnchor.ExecutorVersion == 0) {
+		u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	}
 	if !((v.AcmeBurnt).Cmp(new(big.Int)) == 0) {
 		u.AcmeBurnt = encoding.BigintToJSON(&v.AcmeBurnt)
@@ -22514,6 +23022,7 @@ func (v *DirectoryAnchor) MarshalJSON() ([]byte, error) {
 		RootChainIndex     uint64                                     `json:"rootChainIndex,omitempty"`
 		RootChainAnchor    *string                                    `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor    *string                                    `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion    ExecutorVersion                            `json:"executorVersion,omitempty"`
 		Updates            encoding.JsonList[NetworkAccountUpdate]    `json:"updates,omitempty"`
 		Receipts           encoding.JsonList[*PartitionAnchorReceipt] `json:"receipts,omitempty"`
 		MakeMajorBlock     uint64                                     `json:"makeMajorBlock,omitempty"`
@@ -22538,6 +23047,9 @@ func (v *DirectoryAnchor) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.PartitionAnchor.StateTreeAnchor == ([32]byte{})) {
 		u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	}
+	if !(v.PartitionAnchor.ExecutorVersion == 0) {
+		u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	}
 	if !(len(v.Updates) == 0) {
 		u.Updates = v.Updates
@@ -23229,6 +23741,7 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	if !((v.OperatorAcceptThreshold).Equal(new(Rational))) {
@@ -23251,6 +23764,9 @@ func (v *NetworkGlobals) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.BlockInterval == 0) {
 		u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	}
+	if !(v.KourouPatch == 0) {
+		u.KourouPatch = v.KourouPatch
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -23292,13 +23808,14 @@ func (v *Object) MarshalJSON() ([]byte, error) {
 
 func (v *PartitionAnchor) MarshalJSON() ([]byte, error) {
 	u := struct {
-		Source          *url.URL `json:"source,omitempty"`
-		MajorBlockIndex uint64   `json:"majorBlockIndex,omitempty"`
-		MinorBlockIndex uint64   `json:"minorBlockIndex,omitempty"`
-		RootChainIndex  uint64   `json:"rootChainIndex,omitempty"`
-		RootChainAnchor *string  `json:"rootChainAnchor,omitempty"`
-		StateTreeAnchor *string  `json:"stateTreeAnchor,omitempty"`
-		ExtraData       *string  `json:"$epilogue,omitempty"`
+		Source          *url.URL        `json:"source,omitempty"`
+		MajorBlockIndex uint64          `json:"majorBlockIndex,omitempty"`
+		MinorBlockIndex uint64          `json:"minorBlockIndex,omitempty"`
+		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
+		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
+		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
+		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
 	if !(v.Source == nil) {
 		u.Source = v.Source
@@ -23317,6 +23834,9 @@ func (v *PartitionAnchor) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.StateTreeAnchor == ([32]byte{})) {
 		u.StateTreeAnchor = encoding.ChainToJSON(&v.StateTreeAnchor)
+	}
+	if !(v.ExecutorVersion == 0) {
+		u.ExecutorVersion = v.ExecutorVersion
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -23350,12 +23870,13 @@ func (v *PartitionSignature) MarshalJSON() ([]byte, error) {
 
 func (v *PartitionSyntheticLedger) MarshalJSON() ([]byte, error) {
 	u := struct {
-		Url       *url.URL                     `json:"url,omitempty"`
-		Produced  uint64                       `json:"produced,omitempty"`
-		Received  uint64                       `json:"received,omitempty"`
-		Delivered uint64                       `json:"delivered,omitempty"`
-		Pending   encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
-		ExtraData *string                      `json:"$epilogue,omitempty"`
+		Url            *url.URL                     `json:"url,omitempty"`
+		Produced       uint64                       `json:"produced,omitempty"`
+		Received       uint64                       `json:"received,omitempty"`
+		Delivered      uint64                       `json:"delivered,omitempty"`
+		Pending        encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
+		LastBlockIndex uint64                       `json:"lastBlockIndex,omitempty"`
+		ExtraData      *string                      `json:"$epilogue,omitempty"`
 	}{}
 	if !(v.Url == nil) {
 		u.Url = v.Url
@@ -23371,6 +23892,9 @@ func (v *PartitionSyntheticLedger) MarshalJSON() ([]byte, error) {
 	}
 	if !(len(v.Pending) == 0) {
 		u.Pending = v.Pending
+	}
+	if !(v.LastBlockIndex == 0) {
+		u.LastBlockIndex = v.LastBlockIndex
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -24255,6 +24779,30 @@ func (v *TransactionHeader) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&u)
 }
 
+func (v *TransactionOutcome) MarshalJSON() ([]byte, error) {
+	u := struct {
+		TxID       *url.TxID      `json:"txID,omitempty"`
+		Code       errors2.Status `json:"code,omitempty"`
+		ResultHash *string        `json:"resultHash,omitempty"`
+		BlockIndex uint64         `json:"blockIndex,omitempty"`
+		ExtraData  *string        `json:"$epilogue,omitempty"`
+	}{}
+	if !(v.TxID == nil) {
+		u.TxID = v.TxID
+	}
+	if !(v.Code == 0) {
+		u.Code = v.Code
+	}
+	if !(v.ResultHash == ([32]byte{})) {
+		u.ResultHash = encoding.ChainToJSON(&v.ResultHash)
+	}
+	if !(v.BlockIndex == 0) {
+		u.BlockIndex = v.BlockIndex
+	}
+	u.ExtraData = encoding.BytesToJSON(v.extraData)
+	return json.Marshal(&u)
+}
+
 func (v *TransactionResultSet) MarshalJSON() ([]byte, error) {
 	u := struct {
 		Results   encoding.JsonList[*TransactionStatus] `json:"results,omitempty"`
@@ -24935,6 +25483,49 @@ func (v *AnchorMetadata) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (v *AuthorityDecision) UnmarshalJSON(data []byte) error {
+	u := struct {
+		SignerVersion     uint64                     `json:"signerVersion,omitempty"`
+		KeyCount          uint64                     `json:"keyCount,omitempty"`
+		AcceptThreshold   uint64                     `json:"acceptThreshold,omitempty"`
+		RejectThreshold   uint64                     `json:"rejectThreshold,omitempty"`
+		ResponseThreshold uint64                     `json:"responseThreshold,omitempty"`
+		Signatures        encoding.JsonList[*string] `json:"signatures,omitempty"`
+		ExtraData         *string                    `json:"$epilogue,omitempty"`
+	}{}
+	u.SignerVersion = v.SignerVersion
+	u.KeyCount = v.KeyCount
+	u.AcceptThreshold = v.AcceptThreshold
+	u.RejectThreshold = v.RejectThreshold
+	u.ResponseThreshold = v.ResponseThreshold
+	u.Signatures = make(encoding.JsonList[*string], len(v.Signatures))
+	for i, x := range v.Signatures {
+		u.Signatures[i] = encoding.ChainToJSON(&x)
+	}
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	v.SignerVersion = u.SignerVersion
+	v.KeyCount = u.KeyCount
+	v.AcceptThreshold = u.AcceptThreshold
+	v.RejectThreshold = u.RejectThreshold
+	v.ResponseThreshold = u.ResponseThreshold
+	v.Signatures = make([][32]byte, len(u.Signatures))
+	for i, x := range u.Signatures {
+		if x, err := encoding.ChainFromJSON(x); err != nil {
+			return fmt.Errorf("error decoding Signatures: %w", err)
+		} else {
+			v.Signatures[i] = *x
+		}
+	}
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	u := struct {
 		Type      SignatureType               `json:"type"`
@@ -24945,6 +25536,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 		Cause     *url.TxID                   `json:"cause,omitempty"`
 		Delegator encoding.JsonList[*url.URL] `json:"delegator,omitempty"`
 		Memo      string                      `json:"memo,omitempty"`
+		Decision  *AuthorityDecision          `json:"decision,omitempty"`
 		ExtraData *string                     `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -24955,6 +25547,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	u.Cause = v.Cause
 	u.Delegator = v.Delegator
 	u.Memo = v.Memo
+	u.Decision = v.Decision
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -24969,6 +25562,7 @@ func (v *AuthoritySignature) UnmarshalJSON(data []byte) error {
 	v.Cause = u.Cause
 	v.Delegator = u.Delegator
 	v.Memo = u.Memo
+	v.Decision = u.Decision
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -25143,6 +25737,7 @@ func (v *BlockValidatorAnchor) UnmarshalJSON(data []byte) error {
 		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
 		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
 		AcmeBurnt       *string         `json:"acmeBurnt,omitempty"`
 		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
@@ -25153,6 +25748,7 @@ func (v *BlockValidatorAnchor) UnmarshalJSON(data []byte) error {
 	u.RootChainIndex = v.PartitionAnchor.RootChainIndex
 	u.RootChainAnchor = encoding.ChainToJSON(&v.PartitionAnchor.RootChainAnchor)
 	u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	u.AcmeBurnt = encoding.BigintToJSON(&v.AcmeBurnt)
 	err := json.Unmarshal(data, &u)
 	if err != nil {
@@ -25175,6 +25771,7 @@ func (v *BlockValidatorAnchor) UnmarshalJSON(data []byte) error {
 	} else {
 		v.PartitionAnchor.StateTreeAnchor = *x
 	}
+	v.PartitionAnchor.ExecutorVersion = u.ExecutorVersion
 	if x, err := encoding.BigintFromJSON(u.AcmeBurnt); err != nil {
 		return fmt.Errorf("error decoding AcmeBurnt: %w", err)
 	} else {
@@ -25546,6 +26143,7 @@ func (v *DirectoryAnchor) UnmarshalJSON(data []byte) error {
 		RootChainIndex     uint64                                     `json:"rootChainIndex,omitempty"`
 		RootChainAnchor    *string                                    `json:"rootChainAnchor,omitempty"`
 		StateTreeAnchor    *string                                    `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion    ExecutorVersion                            `json:"executorVersion,omitempty"`
 		Updates            encoding.JsonList[NetworkAccountUpdate]    `json:"updates,omitempty"`
 		Receipts           encoding.JsonList[*PartitionAnchorReceipt] `json:"receipts,omitempty"`
 		MakeMajorBlock     uint64                                     `json:"makeMajorBlock,omitempty"`
@@ -25559,6 +26157,7 @@ func (v *DirectoryAnchor) UnmarshalJSON(data []byte) error {
 	u.RootChainIndex = v.PartitionAnchor.RootChainIndex
 	u.RootChainAnchor = encoding.ChainToJSON(&v.PartitionAnchor.RootChainAnchor)
 	u.StateTreeAnchor = encoding.ChainToJSON(&v.PartitionAnchor.StateTreeAnchor)
+	u.ExecutorVersion = v.PartitionAnchor.ExecutorVersion
 	u.Updates = v.Updates
 	u.Receipts = v.Receipts
 	u.MakeMajorBlock = v.MakeMajorBlock
@@ -25584,6 +26183,7 @@ func (v *DirectoryAnchor) UnmarshalJSON(data []byte) error {
 	} else {
 		v.PartitionAnchor.StateTreeAnchor = *x
 	}
+	v.PartitionAnchor.ExecutorVersion = u.ExecutorVersion
 	v.Updates = u.Updates
 	v.Receipts = u.Receipts
 	v.MakeMajorBlock = u.MakeMajorBlock
@@ -26568,6 +27168,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 		FeeSchedule              *FeeSchedule   `json:"feeSchedule,omitempty"`
 		Limits                   *NetworkLimits `json:"limits,omitempty"`
 		BlockInterval            interface{}    `json:"blockInterval,omitempty"`
+		KourouPatch              uint64         `json:"kourouPatch,omitempty"`
 		ExtraData                *string        `json:"$epilogue,omitempty"`
 	}{}
 	u.OperatorAcceptThreshold = v.OperatorAcceptThreshold
@@ -26577,6 +27178,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	u.FeeSchedule = v.FeeSchedule
 	u.Limits = v.Limits
 	u.BlockInterval = encoding.DurationToJSON(v.BlockInterval)
+	u.KourouPatch = v.KourouPatch
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26592,6 +27194,7 @@ func (v *NetworkGlobals) UnmarshalJSON(data []byte) error {
 	} else {
 		v.BlockInterval = x
 	}
+	v.KourouPatch = u.KourouPatch
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -26653,13 +27256,14 @@ func (v *Object) UnmarshalJSON(data []byte) error {
 
 func (v *PartitionAnchor) UnmarshalJSON(data []byte) error {
 	u := struct {
-		Source          *url.URL `json:"source,omitempty"`
-		MajorBlockIndex uint64   `json:"majorBlockIndex,omitempty"`
-		MinorBlockIndex uint64   `json:"minorBlockIndex,omitempty"`
-		RootChainIndex  uint64   `json:"rootChainIndex,omitempty"`
-		RootChainAnchor *string  `json:"rootChainAnchor,omitempty"`
-		StateTreeAnchor *string  `json:"stateTreeAnchor,omitempty"`
-		ExtraData       *string  `json:"$epilogue,omitempty"`
+		Source          *url.URL        `json:"source,omitempty"`
+		MajorBlockIndex uint64          `json:"majorBlockIndex,omitempty"`
+		MinorBlockIndex uint64          `json:"minorBlockIndex,omitempty"`
+		RootChainIndex  uint64          `json:"rootChainIndex,omitempty"`
+		RootChainAnchor *string         `json:"rootChainAnchor,omitempty"`
+		StateTreeAnchor *string         `json:"stateTreeAnchor,omitempty"`
+		ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty"`
+		ExtraData       *string         `json:"$epilogue,omitempty"`
 	}{}
 	u.Source = v.Source
 	u.MajorBlockIndex = v.MajorBlockIndex
@@ -26667,6 +27271,7 @@ func (v *PartitionAnchor) UnmarshalJSON(data []byte) error {
 	u.RootChainIndex = v.RootChainIndex
 	u.RootChainAnchor = encoding.ChainToJSON(&v.RootChainAnchor)
 	u.StateTreeAnchor = encoding.ChainToJSON(&v.StateTreeAnchor)
+	u.ExecutorVersion = v.ExecutorVersion
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26685,6 +27290,7 @@ func (v *PartitionAnchor) UnmarshalJSON(data []byte) error {
 	} else {
 		v.StateTreeAnchor = *x
 	}
+	v.ExecutorVersion = u.ExecutorVersion
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -26730,18 +27336,20 @@ func (v *PartitionSignature) UnmarshalJSON(data []byte) error {
 
 func (v *PartitionSyntheticLedger) UnmarshalJSON(data []byte) error {
 	u := struct {
-		Url       *url.URL                     `json:"url,omitempty"`
-		Produced  uint64                       `json:"produced,omitempty"`
-		Received  uint64                       `json:"received,omitempty"`
-		Delivered uint64                       `json:"delivered,omitempty"`
-		Pending   encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
-		ExtraData *string                      `json:"$epilogue,omitempty"`
+		Url            *url.URL                     `json:"url,omitempty"`
+		Produced       uint64                       `json:"produced,omitempty"`
+		Received       uint64                       `json:"received,omitempty"`
+		Delivered      uint64                       `json:"delivered,omitempty"`
+		Pending        encoding.JsonList[*url.TxID] `json:"pending,omitempty"`
+		LastBlockIndex uint64                       `json:"lastBlockIndex,omitempty"`
+		ExtraData      *string                      `json:"$epilogue,omitempty"`
 	}{}
 	u.Url = v.Url
 	u.Produced = v.Produced
 	u.Received = v.Received
 	u.Delivered = v.Delivered
 	u.Pending = v.Pending
+	u.LastBlockIndex = v.LastBlockIndex
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -26751,6 +27359,7 @@ func (v *PartitionSyntheticLedger) UnmarshalJSON(data []byte) error {
 	v.Received = u.Received
 	v.Delivered = u.Delivered
 	v.Pending = u.Pending
+	v.LastBlockIndex = u.LastBlockIndex
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
@@ -27965,6 +28574,37 @@ func (v *TransactionHeader) UnmarshalJSON(data []byte) error {
 	v.HoldUntil = u.HoldUntil
 	v.Authorities = u.Authorities
 	v.HashLock = u.HashLock
+	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (v *TransactionOutcome) UnmarshalJSON(data []byte) error {
+	u := struct {
+		TxID       *url.TxID      `json:"txID,omitempty"`
+		Code       errors2.Status `json:"code,omitempty"`
+		ResultHash *string        `json:"resultHash,omitempty"`
+		BlockIndex uint64         `json:"blockIndex,omitempty"`
+		ExtraData  *string        `json:"$epilogue,omitempty"`
+	}{}
+	u.TxID = v.TxID
+	u.Code = v.Code
+	u.ResultHash = encoding.ChainToJSON(&v.ResultHash)
+	u.BlockIndex = v.BlockIndex
+	err := json.Unmarshal(data, &u)
+	if err != nil {
+		return err
+	}
+	v.TxID = u.TxID
+	v.Code = u.Code
+	if x, err := encoding.ChainFromJSON(u.ResultHash); err != nil {
+		return fmt.Errorf("error decoding ResultHash: %w", err)
+	} else {
+		v.ResultHash = *x
+	}
+	v.BlockIndex = u.BlockIndex
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

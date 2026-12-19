@@ -225,11 +225,18 @@ func ResolveBlockAtOrBefore(partition config.NetworkUrl, batch *database.Batch, 
 // chain, which is not the same as the account not existing. Callers must not
 // turn "I cannot tell" into "it was not there".
 func AccountFirstIndexedBlock(account *database.Account) (block uint64, ok bool, err error) {
-	mainIndexChain, err := account.MainChain().Index().Get()
+	// Read the head directly. Chain2.Get registers the chain in the account's
+	// chain list when it is not there, which modifies the account - and this is
+	// a question, not an update. The partition ledger's main chain is never
+	// indexed, so for the ledger that registration always happened, and the
+	// modified ledger then refused to produce the receipt that binds a
+	// historical root (Account.ChainEntryReceipt requires a clean account).
+	mainIndexChain := account.MainChain().Index()
+	head, err := mainIndexChain.Head().Get()
 	if err != nil {
 		return 0, false, errors.UnknownError.WithFormat("load %v main chain index: %w", account.Url(), err)
 	}
-	if mainIndexChain.Height() == 0 {
+	if head.Count == 0 {
 		return 0, false, nil
 	}
 

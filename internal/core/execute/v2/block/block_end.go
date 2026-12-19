@@ -19,6 +19,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/indexing"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
@@ -208,6 +209,17 @@ func (block *Block) Close() (execute.BlockState, error) {
 		}
 	}
 
+	// Anchor the outcome chain into the root chain, as the bpt chain is above
+	// and for the same reason: the loop over changed chains skips the ledger,
+	// which owns both. Without the anchor an outcome would be provable only
+	// through the ledger's state hash, and never by a root-chain receipt.
+	if block.Executor.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+		err = anchorOutcomeChain(rootChain, ledger.OutcomeChain(), block.Index)
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("anchor the outcome chain: %w", err)
+		}
+	}
+
 	// Add the synthetic transaction chain to the root chain
 	var synthIndexIndex uint64
 	if block.State.Produced > 0 {
@@ -217,12 +229,20 @@ func (block *Block) Close() (execute.BlockState, error) {
 		}
 	}
 
-	// Index the root chain
-	rootIndexIndex, err := addIndexChainEntry(ledger.RootChain().Index(), &protocol.IndexEntry{
+	// Index the root chain. Once KourouPatch1 is on the entry records the
+	// version the block was executed under, so it can be proven after the
+	// ledger moves on.
+	// Active changes only after the block is committed, so this is the version
+	// this block ran under, even if it contains an activation.
+	rootIndexEntry := &protocol.IndexEntry{
 		Source:     uint64(rootChain.Height() - 1),
 		BlockIndex: block.Index,
 		BlockTime:  &block.Time,
-	})
+	}
+	if m.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+		rootIndexEntry.ExecutorVersion = m.globals.Active.ExecutorVersion
+	}
+	rootIndexIndex, err := addIndexChainEntry(ledger.RootChain().Index(), rootIndexEntry)
 	if err != nil {
 		return nil, errors.UnknownError.WithFormat("add root index chain entry: %w", err)
 	}
@@ -475,6 +495,40 @@ func getMajorHeight(desc execute.DescribeShim, batch *database.Batch) (uint64, e
 	return entry.BlockIndex, nil
 }
 
+// anchorOutcomeChain anchors the outcome chain into the root chain, if it has
+// grown since it was last anchored. Unlike the bpt chain, which gains an entry
+// in every block that changes state, the outcome chain gains one only for a
+// block that executes a transaction, so it is anchored only when it has new
+// entries: the last entry of its index chain says how far the previous anchor
+// reached.
+func anchorOutcomeChain(rootChain *database.Chain, chain *database.Chain2, blockIndex uint64) error {
+	head, err := chain.Head().Get()
+	if err != nil {
+		return errors.UnknownError.WithFormat("load outcome chain head: %w", err)
+	}
+	if head.Count == 0 {
+		return nil
+	}
+
+	index, err := chain.Index().Head().Get()
+	if err != nil {
+		return errors.UnknownError.WithFormat("load outcome index chain head: %w", err)
+	}
+	if index.Count > 0 {
+		last := new(protocol.IndexEntry)
+		err = chain.Index().EntryAs(index.Count-1, last)
+		if err != nil {
+			return errors.UnknownError.WithFormat("load outcome index chain entry %d: %w", index.Count-1, err)
+		}
+		if last.Source == uint64(head.Count-1) {
+			return nil
+		}
+	}
+
+	_, _, err = addChainAnchor(rootChain, chain, blockIndex)
+	return err
+}
+
 // anchorSynthChain anchors the synthetic transaction chain.
 func (m *Executor) anchorSynthChain(block *Block, rootChain *database.Chain) (indexIndex uint64, err error) {
 	url := m.Describe.Synthetic()
@@ -627,6 +681,7 @@ func (x *Executor) buildDirectoryAnchor(block *Block, systemLedger *protocol.Sys
 	anchor.Source = x.Describe.NodeUrl()
 	anchor.MinorBlockIndex = block.Index
 	anchor.MajorBlockIndex = block.State.MakeMajorBlock
+	anchor.ExecutorVersion = x.anchorExecutorVersion()
 
 	if !x.globals.Active.BvnExecutorVersion().V2VandenbergEnabled() {
 		anchor.Updates = systemLedger.PendingUpdates
@@ -782,6 +837,17 @@ func (b *Block) produceBlockMessages() error {
 	return nil
 }
 
+// anchorExecutorVersion returns the executor version an anchor records: once
+// KourouPatch1 is on, the version the block ran under, which is still the
+// active version when the anchor is built, since the pending version takes
+// effect only after the block is committed. Until then it records none.
+func (x *Executor) anchorExecutorVersion() protocol.ExecutorVersion {
+	if !x.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+		return 0
+	}
+	return x.globals.Active.ExecutorVersion
+}
+
 func (x *Executor) buildPartitionAnchor(block *Block, ledger *protocol.SystemLedger) (*protocol.BlockValidatorAnchor, error) {
 	// Do not populate the root chain index, root chain anchor, or state tree
 	// anchor. Those cannot be populated until the block is complete, thus they
@@ -790,6 +856,7 @@ func (x *Executor) buildPartitionAnchor(block *Block, ledger *protocol.SystemLed
 	anchor.Source = x.Describe.NodeUrl()
 	anchor.MinorBlockIndex = block.Index
 	anchor.MajorBlockIndex = block.State.MakeMajorBlock
+	anchor.ExecutorVersion = x.anchorExecutorVersion()
 
 	if !x.globals.Active.ExecutorVersion.V2VandenbergEnabled() {
 		anchor.AcmeBurnt = ledger.AcmeBurnt

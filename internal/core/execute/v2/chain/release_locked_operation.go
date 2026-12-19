@@ -11,10 +11,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 
+	"gitlab.com/accumulatenetwork/accumulate/internal/core"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/smt/storage"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 	"golang.org/x/crypto/ripemd160" //nolint:staticcheck
 )
@@ -35,6 +37,12 @@ func (ReleaseLockedOperation) AllowMissingPrincipal(transaction *protocol.Transa
 }
 
 func (ReleaseLockedOperation) AuthorityIsAccepted(delegate AuthDelegate, batch *database.Batch, transaction *protocol.Transaction, sig *protocol.AuthoritySignature) (fallback bool, err error) {
+	// Anyone may ask for an expired locked deposit to be refunded: the tokens
+	// can only go back to the sender
+	if isLockedDepositRefund(delegateGlobals(delegate), transaction) {
+		return false, nil
+	}
+
 	// For lite accounts, authorization comes from the lite identity
 	key, _, _ := protocol.ParseLiteTokenAddress(transaction.Header.Principal)
 	if key == nil {
@@ -47,6 +55,12 @@ func (ReleaseLockedOperation) AuthorityIsAccepted(delegate AuthDelegate, batch *
 }
 
 func (ReleaseLockedOperation) TransactionIsReady(delegate AuthDelegate, batch *database.Batch, transaction *protocol.Transaction) (ready, fallback bool, err error) {
+	// Anyone may ask for an expired locked deposit to be refunded: the tokens
+	// can only go back to the sender
+	if isLockedDepositRefund(delegateGlobals(delegate), transaction) {
+		return true, false, nil
+	}
+
 	// For lite accounts where the principal doesn't exist yet, check if we have a valid signature
 	key, _, _ := protocol.ParseLiteTokenAddress(transaction.Header.Principal)
 	if key == nil {
@@ -70,11 +84,11 @@ func (ReleaseLockedOperation) TransactionIsReady(delegate AuthDelegate, batch *d
 func (x ReleaseLockedOperation) Validate(st *StateManager, tx *Delivery) (protocol.TransactionResult, error) {
 	// Validate only performs basic checks on the transaction body.
 	// Database-dependent checks are done in Execute.
-	_, err := x.validateBody(tx)
+	_, err := x.validateBody(st, tx)
 	return nil, err
 }
 
-func (ReleaseLockedOperation) validateBody(tx *Delivery) (*protocol.ReleaseLockedOperation, error) {
+func (ReleaseLockedOperation) validateBody(st *StateManager, tx *Delivery) (*protocol.ReleaseLockedOperation, error) {
 	body, ok := tx.Transaction.Body.(*protocol.ReleaseLockedOperation)
 	if !ok {
 		return nil, fmt.Errorf("invalid payload: want %T, got %T", new(protocol.ReleaseLockedOperation), tx.Transaction.Body)
@@ -82,6 +96,10 @@ func (ReleaseLockedOperation) validateBody(tx *Delivery) (*protocol.ReleaseLocke
 
 	if body.LockedTxID == nil {
 		return nil, errors.BadRequest.With("locked transaction ID is required")
+	}
+
+	if isLockedDepositRefund(st.Globals, tx.Transaction) {
+		return body, nil
 	}
 
 	if len(body.Preimage) == 0 {
@@ -117,6 +135,13 @@ func (ReleaseLockedOperation) check(st *StateManager, tx *Delivery) (*protocol.R
 	txStatus, err := st.batch.Transaction(body.LockedTxID.HashSlice()).Status().Get()
 	if err != nil {
 		return nil, nil, nil, errors.NotFound.WithFormat("locked transaction not found: %w", err)
+	}
+
+	// Once the network turns on KourouPatch1, only a locked deposit that was
+	// delivered can be released. One that failed was refunded to the sender,
+	// and one that expired was refunded too.
+	if st.Globals.KourouPatchEnabled(network.KourouPatch1) && txStatus.Code != errors.Delivered {
+		return nil, nil, nil, errors.BadRequest.WithFormat("locked deposit was not delivered: %v", txStatus.Code)
 	}
 
 	// Check if already released by examining the result
@@ -188,6 +213,10 @@ func (ReleaseLockedOperation) check(st *StateManager, tx *Delivery) (*protocol.R
 }
 
 func (x ReleaseLockedOperation) Execute(st *StateManager, tx *Delivery) (protocol.TransactionResult, error) {
+	if isLockedDepositRefund(st.Globals, tx.Transaction) {
+		return nil, x.refund(st, tx)
+	}
+
 	body, lockedBody, lockedTxStatus, err := x.check(st, tx)
 	if err != nil {
 		return nil, err
@@ -294,4 +323,111 @@ func (x ReleaseLockedOperation) Execute(st *StateManager, tx *Delivery) (protoco
 		Token:         lockedBody.Token,
 	}
 	return result, nil
+}
+
+// isLockedDepositRefund returns true if the transaction is a
+// ReleaseLockedOperation with no preimage and the network has turned on
+// KourouPatch1. Such a transaction asks for the locked deposit to be refunded
+// to its sender, which it can be once it has expired without being released.
+//
+// Before the patch, a locked deposit that expired without being released was
+// never refunded: the expiry event skipped it, leaving it delivered and
+// unreleased. And an expiry event that came before the expiration (it is
+// scheduled no more than PendingMajorBlocks major blocks out) was not
+// rescheduled. This lets anyone ask for such a deposit to be refunded, which
+// avoids searching every account for them.
+func isLockedDepositRefund(globals *core.GlobalValues, transaction *protocol.Transaction) bool {
+	if globals == nil || !globals.KourouPatchEnabled(network.KourouPatch1) {
+		return false
+	}
+	body, ok := transaction.Body.(*protocol.ReleaseLockedOperation)
+	return ok && len(body.Preimage) == 0
+}
+
+// delegateGlobals returns the active globals of the delegate, or nil if it
+// does not have them.
+func delegateGlobals(delegate AuthDelegate) *core.GlobalValues {
+	if d, ok := delegate.(interface{ GetActiveGlobals() *core.GlobalValues }); ok {
+		return d.GetActiveGlobals()
+	}
+	return nil
+}
+
+// refund refunds a locked deposit that was delivered, was not released, and
+// has expired (by the block time, as for a release) to its sender, and marks it
+// expired, as the expiry event does. A deposit that was released, refunded, or
+// failed (and so was refunded when it failed) is not delivered and unreleased,
+// so it cannot be refunded again.
+func (ReleaseLockedOperation) refund(st *StateManager, tx *Delivery) error {
+	body, ok := tx.Transaction.Body.(*protocol.ReleaseLockedOperation)
+	if !ok {
+		return fmt.Errorf("invalid payload: want %T, got %T", new(protocol.ReleaseLockedOperation), tx.Transaction.Body)
+	}
+	if body.LockedTxID == nil {
+		return errors.BadRequest.With("locked transaction ID is required")
+	}
+
+	// Load the locked deposit
+	var lockedMsg messaging.MessageWithTransaction
+	err := st.batch.Message(body.LockedTxID.Hash()).Main().GetAs(&lockedMsg)
+	if err != nil {
+		return errors.NotFound.WithFormat("load locked transaction: %w", err)
+	}
+	lockedTx := lockedMsg.GetTransaction()
+	if lockedTx == nil {
+		return errors.NotFound.With("locked transaction body is nil")
+	}
+	lockedBody, ok := lockedTx.Body.(*protocol.SyntheticLockedDeposit)
+	if !ok {
+		return errors.BadRequest.WithFormat("referenced transaction is not a locked deposit: got %T", lockedTx.Body)
+	}
+	if !tx.Transaction.Header.Principal.Equal(lockedTx.Header.Principal) {
+		return errors.BadRequest.With("principal must be the locked deposit's recipient")
+	}
+
+	// It must be delivered and not released
+	lockedTxStatus, err := st.batch.Transaction(body.LockedTxID.HashSlice()).Status().Get()
+	if err != nil {
+		return errors.UnknownError.WithFormat("load locked transaction status: %w", err)
+	}
+	if lockedTxStatus.Code != errors.Delivered {
+		return errors.BadRequest.WithFormat("locked deposit cannot be refunded: it is %v", lockedTxStatus.Code)
+	}
+	if r, ok := lockedTxStatus.Result.(*protocol.SyntheticLockedDepositResult); ok && r.ReleaseTxID != nil {
+		return errors.BadRequest.With("locked deposit has already been released")
+	}
+
+	// It must have expired
+	var ledger *protocol.SystemLedger
+	err = st.LoadUrlAs(st.NodeUrl(protocol.Ledger), &ledger)
+	if err != nil {
+		return errors.UnknownError.WithFormat("load system ledger: %w", err)
+	}
+	if lockedBody.Expiration != nil && !ledger.Timestamp.After(*lockedBody.Expiration) {
+		return errors.BadRequest.With("locked deposit has not expired")
+	}
+
+	// Mark it expired, so it cannot be released or refunded again
+	err = st.batch.Transaction(body.LockedTxID.HashSlice()).Status().Put(&protocol.TransactionStatus{
+		TxID: lockedTx.ID(),
+		Code: errors.Expired,
+	})
+	if err != nil {
+		return errors.UnknownError.WithFormat("update locked deposit status: %w", err)
+	}
+
+	// Refund the sender
+	if lockedBody.IsIssuer {
+		refund := new(protocol.SyntheticBurnTokens)
+		refund.Amount = lockedBody.Amount
+		refund.IsRefund = true
+		st.Submit(lockedBody.Sender, refund)
+	} else {
+		refund := new(protocol.SyntheticDepositTokens)
+		refund.Token = lockedBody.Token
+		refund.Amount = lockedBody.Amount
+		refund.IsRefund = true
+		st.Submit(lockedBody.Sender, refund)
+	}
+	return nil
 }

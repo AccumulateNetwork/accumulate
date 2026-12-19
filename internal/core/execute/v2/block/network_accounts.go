@@ -11,6 +11,7 @@ import (
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
@@ -76,6 +77,19 @@ func (x *Executor) processNetworkAccountUpdates(st *chain.StateManager, delivery
 		}
 
 	case *protocol.WriteData:
+		// Once the network turns on KourouPatch1 a config entry must be a
+		// double-hash entry of one record in the canonical encoding. Checked
+		// before the entry is parsed into the pending globals.
+		switch targetName {
+		case protocol.Oracle, protocol.Globals, protocol.Network, protocol.Routing:
+			if x.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+				err := checkConfigEntry(targetName, body.Entry)
+				if err != nil {
+					return errors.BadRequest.WithFormat("invalid %v update: %w", principal.GetUrl(), err)
+				}
+			}
+		}
+
 		var err error
 		switch targetName {
 		case protocol.Oracle:

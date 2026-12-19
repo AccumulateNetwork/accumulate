@@ -11,6 +11,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -28,7 +29,7 @@ func (s *SignatureContext) Type() protocol.SignatureType { return s.signature.Ty
 // signature set.
 func (s *SignatureContext) maybeSendAuthoritySignature(batch *database.Batch, authSig *protocol.AuthoritySignature) error {
 	// Check if the authority is ready to vote
-	vote, err := s.authorityWillVote(batch, authSig.Authority)
+	vote, err := s.authorityWillVote(batch, authSig.Authority, authSig.Delegator)
 	if err != nil {
 		return errors.UnknownError.Wrap(err)
 	}
@@ -40,6 +41,16 @@ func (s *SignatureContext) maybeSendAuthoritySignature(batch *database.Batch, au
 	authSig.Vote = vote.Vote
 	authSig.TxID = s.transaction.ID()
 	authSig.Cause = s.message.ID()
+
+	// Once the network turns on KourouPatch1, the vote records the state of
+	// the signer that decided it, so the decision can be checked after the
+	// active signature set is cleared
+	if s.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		authSig.Decision, err = authorityDecision(batch, vote.Source, s.transaction.ID())
+		if err != nil {
+			return errors.UnknownError.Wrap(err)
+		}
+	}
 
 	// Check if the block threshold has been met
 	ok, err := s.blockThresholdIsMet(batch, s.transaction)
@@ -196,7 +207,11 @@ func (s *SignatureContext) getAuthority() *url.URL {
 	}
 }
 
-func (s *SignatureContext) authorityWillVote(batch *database.Batch, authority *url.URL) (*chain.AuthVote, error) {
+// authorityWillVote checks if the authority is ready to vote for the given
+// delegation route. Once the network turns on KourouPatch1, a page's vote for a
+// route is decided by the signatures made for that route only. Until then it
+// is decided by the first route that has decided, in no fixed order.
+func (s *SignatureContext) authorityWillVote(batch *database.Batch, authority *url.URL, delegators []*url.URL) (*chain.AuthVote, error) {
 	// Delegate to the transaction executor?
 	val, ok := getValidator[chain.AuthorityValidator](s.Executor, s.transaction.Body.Type())
 	if ok {
@@ -209,7 +224,12 @@ func (s *SignatureContext) authorityWillVote(batch *database.Batch, authority *u
 		}
 	}
 
-	vote, err := s.AuthorityWillVote(batch, s.Block.Index, s.transaction, authority)
+	var route *[32]byte
+	if s.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		h := (&database.SignatureSetEntry{Path: delegators}).PathHash()
+		route = &h
+	}
+	vote, err := s.authorityWillVoteOn(batch, s.Block.Index, s.transaction, authority, route)
 	return vote, errors.UnknownError.Wrap(err)
 }
 
@@ -414,4 +434,33 @@ func loadSigner(batch *database.Batch, signerUrl *url.URL) (protocol.Signer, err
 	}
 
 	return signer, nil
+}
+
+// authorityDecision returns the state of the signer that decided a vote: its
+// version, key count and thresholds, and the hashes of its active signatures.
+func authorityDecision(batch *database.Batch, signerUrl *url.URL, txid *url.TxID) (*protocol.AuthorityDecision, error) {
+	var signer protocol.Signer
+	err := batch.Account(signerUrl).Main().GetAs(&signer)
+	if err != nil {
+		return nil, errors.UnknownError.WithFormat("load signer %v: %w", signerUrl, err)
+	}
+
+	d := new(protocol.AuthorityDecision)
+	d.SignerVersion = signer.GetVersion()
+	d.KeyCount = 1
+	d.AcceptThreshold = signer.GetSignatureThreshold()
+	if page, ok := signer.(*protocol.KeyPage); ok {
+		d.KeyCount = uint64(len(page.Keys))
+		d.RejectThreshold = page.RejectThreshold
+		d.ResponseThreshold = page.ResponseThreshold
+	}
+
+	entries, err := batch.Account(signerUrl).Transaction(txid.Hash()).Signatures().Get()
+	if err != nil {
+		return nil, errors.UnknownError.WithFormat("load %v signatures: %w", signerUrl, err)
+	}
+	for _, entry := range entries {
+		d.Signatures = append(d.Signatures, entry.Hash)
+	}
+	return d, nil
 }
