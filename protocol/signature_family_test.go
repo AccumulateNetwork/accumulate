@@ -304,10 +304,15 @@ func TestSignaturePolicyEncoding(t *testing.T) {
 		require.Equal(t, "memo", out.Memo)
 		require.Equal(t, []SignatureFamily{E, M}, out.Families)
 
-		// Memo is field 8 and Families is field 9
+		// Memo is field 8, Decision is field 9 and Families is field 10
 		b, err := (&AuthoritySignature{Memo: "m", Families: []SignatureFamily{M}}).MarshalBinary()
 		require.NoError(t, err)
-		require.Equal(t, "010d"+"08016d"+"0905", hex.EncodeToString(b))
+		require.Equal(t, "010d"+"08016d"+"0a05", hex.EncodeToString(b))
+
+		// With a decision, Families follows it
+		b, err = (&AuthoritySignature{Memo: "m", Decision: &AuthorityDecision{SignerVersion: 1}, Families: []SignatureFamily{M}}).MarshalBinary()
+		require.NoError(t, err)
+		require.Equal(t, "010d"+"08016d"+"09020101"+"0a05", hex.EncodeToString(b))
 
 		j, err := json.Marshal(&sig)
 		require.NoError(t, err)

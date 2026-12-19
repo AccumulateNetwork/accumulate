@@ -7,8 +7,11 @@
 package chain
 
 import (
+	"strings"
+
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -114,6 +117,13 @@ func (CreateIdentity) check(st *StateManager, tx *Delivery) (*protocol.CreateIde
 	err := protocol.IsValidAdiUrl(body.Url, false)
 	if err != nil {
 		return nil, errors.BadRequest.WithFormat("invalid URL: %v", err)
+	}
+
+	// Account identity ignores case. Once the network turns on KourouPatch1, a
+	// name that is reserved in any case is refused.
+	if st.Globals.KourouPatchEnabled(network.KourouPatch1) &&
+		protocol.IsReserved(&url.URL{Authority: strings.ToLower(body.Url.Authority), Path: body.Url.Path}) {
+		return nil, errors.BadRequest.WithFormat("invalid URL: %v is a reserved URL", body.Url)
 	}
 
 	if body.KeyBookUrl == nil && len(body.Authorities) == 0 && body.Url.IsRootIdentity() {

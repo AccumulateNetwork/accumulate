@@ -7,6 +7,7 @@
 package block
 
 import (
+	"crypto/sha256"
 	"fmt"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
@@ -17,6 +18,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/logging"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -293,6 +295,12 @@ func (m *MessageContext) AuthorityDidVote(batch *database.Batch, transaction *pr
 // AuthorityWillVote checks if the authority is ready to vote. MUST NOT MODIFY
 // STATE.
 func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, transaction *protocol.Transaction, authUrl *url.URL) (*chain.AuthVote, error) {
+	return m.authorityWillVoteOn(batch, block, transaction, authUrl, nil)
+}
+
+// authorityWillVoteOn checks if the authority is ready to vote. If route is not
+// nil, only the signatures made for that delegation route are counted.
+func (m *MessageContext) authorityWillVoteOn(batch *database.Batch, block uint64, transaction *protocol.Transaction, authUrl *url.URL, route *[32]byte) (*chain.AuthVote, error) {
 	var authority protocol.Authority
 	err := batch.Account(authUrl).Main().GetAs(&authority)
 	if err != nil {
@@ -300,7 +308,7 @@ func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, 
 	}
 
 	for _, signer := range authority.GetSigners() {
-		vote, err := m.signerWillVote(batch, transaction, signer)
+		vote, err := m.signerWillVote(batch, transaction, signer, route)
 		if err != nil {
 			return nil, errors.UnknownError.Wrap(err)
 		}
@@ -314,7 +322,7 @@ func (m *MessageContext) AuthorityWillVote(batch *database.Batch, block uint64, 
 
 // SignerWillVote checks if the signer is ready to vote. MUST NOT MODIFY STATE.
 func (m *MessageContext) SignerWillVote(batch *database.Batch, block uint64, transaction *protocol.Transaction, signerUrl *url.URL) (bool, protocol.VoteType, error) {
-	vote, err := m.signerWillVote(batch, transaction, signerUrl)
+	vote, err := m.signerWillVote(batch, transaction, signerUrl, nil)
 	if err != nil || vote == nil {
 		return false, 0, err
 	}
@@ -322,8 +330,9 @@ func (m *MessageContext) SignerWillVote(batch *database.Batch, block uint64, tra
 }
 
 // signerWillVote returns the signer's vote, or nil if the signer is not ready
-// to vote. MUST NOT MODIFY STATE.
-func (m *MessageContext) signerWillVote(batch *database.Batch, transaction *protocol.Transaction, signerUrl *url.URL) (*chain.AuthVote, error) {
+// to vote. If route is not nil, only the signatures made for that delegation
+// route are counted. MUST NOT MODIFY STATE.
+func (m *MessageContext) signerWillVote(batch *database.Batch, transaction *protocol.Transaction, signerUrl *url.URL, route *[32]byte) (*chain.AuthVote, error) {
 	// Load the signer
 	var signer protocol.Signer
 	err := batch.Account(signerUrl).Main().GetAs(&signer)
@@ -332,18 +341,18 @@ func (m *MessageContext) signerWillVote(batch *database.Batch, transaction *prot
 	}
 
 	if m.GetActiveGlobals().ExecutorVersion.V2WallopsEnabled() {
-		vote, err := m.signerVoteWithFamilies(batch, transaction, signer)
+		vote, err := m.signerVoteWithFamilies(batch, transaction, signer, route)
 		return vote, errors.UnknownError.Wrap(err)
 	}
 
-	ok, vote, err := m.signerVoteV1(batch, transaction, signerUrl, signer)
+	ok, vote, err := m.signerVoteV1(batch, transaction, signerUrl, signer, route)
 	if err != nil || !ok {
 		return nil, err
 	}
 	return &chain.AuthVote{Source: signerUrl, Vote: vote}, nil
 }
 
-func (m *MessageContext) signerVoteV1(batch *database.Batch, transaction *protocol.Transaction, signerUrl *url.URL, signer protocol.Signer) (bool, protocol.VoteType, error) {
+func (m *MessageContext) signerVoteV1(batch *database.Batch, transaction *protocol.Transaction, signerUrl *url.URL, signer protocol.Signer, route *[32]byte) (bool, protocol.VoteType, error) {
 	// Get thresholds
 	var tReject, tResponse uint64
 	tAccept := signer.GetSignatureThreshold()
@@ -378,6 +387,9 @@ func (m *MessageContext) signerVoteV1(batch *database.Batch, transaction *protoc
 		}
 
 		h := entry.PathHash()
+		if route != nil && h != *route {
+			continue
+		}
 		m, ok := pathVoteCount[h]
 		if !ok {
 			m = map[protocol.VoteType]uint64{}
@@ -603,6 +615,10 @@ func (x *TransactionContext) recordSuccessfulTransaction(batch *database.Batch, 
 	if err != nil {
 		return nil, nil, err
 	}
+	err = x.recordOutcome(batch, status)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// Don't do anything else for Genesis or SystemWriteData
 	typ := delivery.Transaction.Body.Type()
@@ -627,6 +643,39 @@ func (x *TransactionContext) recordSuccessfulTransaction(batch *database.Batch, 
 	return status, state, nil
 }
 
+// recordOutcome adds the outcome of an executed transaction to the outcome
+// chain of the partition's ledger, once the network turns on KourouPatch1, so
+// that the status of a transaction is committed under the state root.
+func (m *MessageContext) recordOutcome(batch *database.Batch, status *protocol.TransactionStatus) error {
+	if !m.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+
+	outcome := &protocol.TransactionOutcome{
+		TxID:       status.TxID,
+		Code:       status.Code,
+		BlockIndex: m.Block.Index,
+	}
+	if status.Result != nil {
+		b, err := status.Result.MarshalBinary()
+		if err != nil {
+			return errors.EncodingError.WithFormat("encode result: %w", err)
+		}
+		outcome.ResultHash = sha256.Sum256(b)
+	}
+	b, err := outcome.MarshalBinary()
+	if err != nil {
+		return errors.EncodingError.WithFormat("encode outcome: %w", err)
+	}
+	h := sha256.Sum256(b)
+
+	err = batch.Account(m.Executor.Describe.Ledger()).OutcomeChain().Inner().AddEntry(h[:], false)
+	if err != nil {
+		return errors.UnknownError.WithFormat("add outcome: %w", err)
+	}
+	return nil
+}
+
 func selectTargetChain(account *database.Account, body protocol.TransactionBody) *database.Chain2 {
 	switch body := body.(type) {
 	case *protocol.WriteData:
@@ -647,6 +696,10 @@ func (x *TransactionContext) recordFailedTransaction(batch *database.Batch, deli
 	status, err := recordTransaction(batch, delivery, state, func(status *protocol.TransactionStatus) {
 		status.Set(failure)
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	err = x.recordOutcome(batch, status)
 	if err != nil {
 		return nil, nil, err
 	}

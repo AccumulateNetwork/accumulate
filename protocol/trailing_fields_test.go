@@ -47,7 +47,7 @@ func baseUnmarshalKeyBook(data []byte) (*KeyBook, error) {
 }
 
 // baseUnmarshalAuthoritySignature decodes an authority signature as the
-// release before V2Wallops does: fields 1 to 8, the rest as extra data.
+// release before V2Wallops does: fields 1 to 9, the rest as extra data.
 func baseUnmarshalAuthoritySignature(data []byte) (*AuthoritySignature, error) {
 	v := new(AuthoritySignature)
 	reader := encoding.NewReader(bytes.NewReader(data))
@@ -82,6 +82,9 @@ func baseUnmarshalAuthoritySignature(data []byte) (*AuthoritySignature, error) {
 	}
 	if x, ok := reader.ReadString(8); ok {
 		v.Memo = x
+	}
+	if x := new(AuthorityDecision); reader.ReadValue(9, x.UnmarshalBinaryFrom) {
+		v.Decision = x
 	}
 	return v, baseFinish(reader, &v.fieldsSet, &v.extraData, fieldNames_AuthoritySignature)
 }
@@ -203,8 +206,8 @@ func TestKeyBookTrailingFieldsRoundTrip(t *testing.T) {
 	require.Greater(t, decodedFamilies, 1000, "too few samples decode families")
 }
 
-// Any data in AuthoritySignature field 9 (Families), and any other data after
-// field 8, decodes exactly when the release before V2Wallops decodes it, and
+// Any data in AuthoritySignature field 10 (Families), and any other data after
+// field 9, decodes exactly when the release before V2Wallops decodes it, and
 // encodes again to the bytes that release encodes.
 func TestAuthoritySignatureTrailingFieldsRoundTrip(t *testing.T) {
 	r := rand.New(rand.NewSource(58))
@@ -224,9 +227,12 @@ func TestAuthoritySignatureTrailingFieldsRoundTrip(t *testing.T) {
 		if r.Intn(2) == 0 {
 			sig.Memo = "memo"
 		}
+		if r.Intn(2) == 0 {
+			sig.Decision = &AuthorityDecision{SignerVersion: 1, KeyCount: 1, AcceptThreshold: 1, Signatures: [][32]byte{{2}}}
+		}
 		prefix, err := sig.MarshalBinary()
 		require.NoError(t, err)
-		data := append(prefix, trailingTail(r, 9)...)
+		data := append(prefix, trailingTail(r, 10)...)
 
 		got, ok := requireSameAsBase(t, data, baseUnmarshalAuthoritySignature, new(AuthoritySignature))
 		if ok && len(got.Families) > 0 {

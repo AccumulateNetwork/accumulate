@@ -74,6 +74,18 @@ ConsensusStatus:
       marshal-as: reference
       pointer: true
       optional: true
+    - name: LightBlock
+      description: is the block's signed header, with its canonical commit, and validator set, as a CometBFT LightBlock in protobuf encoding, if IncludeLightBlock is set
+      type: bytes
+      optional: true
+    - name: BlockResults
+      description: is the block's results, as a CometBFT ResponseFinalizeBlock in protobuf encoding, if IncludeLightBlock is set and the node keeps them. The results of block H are committed by the header of block H+1 (LastResultsHash and AppHash), not by this block's header, so verifying them needs the light block of H+1
+      type: bytes
+      optional: true
+    - name: EarliestBlock
+      description: is the earliest block whose header, validator set and results this node still holds
+      type: uint
+      optional: true
 
 BlockRange:
   fields:

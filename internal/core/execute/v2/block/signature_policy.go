@@ -30,8 +30,9 @@ type pathTally struct {
 // vote gives the signer's vote. For a page whose book has a policy, only the
 // entries the policy counts are counted and an Accept or Reject vote requires
 // the families of the entries with that vote to cover the required families.
-// MUST NOT MODIFY STATE.
-func (m *MessageContext) signerVoteWithFamilies(batch *database.Batch, transaction *protocol.Transaction, signer protocol.Signer) (*chain.AuthVote, error) {
+// If route is not nil, only the signatures made for that delegation route are
+// counted. MUST NOT MODIFY STATE.
+func (m *MessageContext) signerVoteWithFamilies(batch *database.Batch, transaction *protocol.Transaction, signer protocol.Signer, route *[32]byte) (*chain.AuthVote, error) {
 	signerUrl := signer.GetUrl()
 
 	// Get thresholds
@@ -81,6 +82,9 @@ func (m *MessageContext) signerVoteWithFamilies(batch *database.Batch, transacti
 		}
 
 		h := entry.PathHash()
+		if route != nil && h != *route {
+			continue
+		}
 		p, ok := paths[h]
 		if !ok {
 			p = &pathTally{

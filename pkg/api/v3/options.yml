@@ -56,6 +56,15 @@ ConsensusStatusOptions:
       type: bool
       pointer: true
       optional: true
+    - name: IncludeLightBlock
+      description: requests the signed header, validator set and block results of a block
+      type: bool
+      pointer: true
+      optional: true
+    - name: Height
+      description: is the block IncludeLightBlock returns; zero means the latest block with a canonical commit, the one before the latest. A block this node no longer holds is IncompleteChain and one beyond its latest is NotReady
+      type: uint
+      optional: true
 
 NetworkStatusOptions:
   fields:

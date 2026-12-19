@@ -5165,6 +5165,8 @@ func init() {
 		encoding.NewTypeField("partition", "string"),
 		encoding.NewTypeField("includePeers", "bool"),
 		encoding.NewTypeField("includeAccumulate", "bool"),
+		encoding.NewTypeField("includeLightBlock", "bool"),
+		encoding.NewTypeField("height", "uint64"),
 	}, "ConsensusStatusRequest", "consensusStatusRequest")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -5436,6 +5438,8 @@ func (v *ConsensusStatusRequest) MarshalJSON() ([]byte, error) {
 		Partition         string  `json:"partition,omitempty"`
 		IncludePeers      *bool   `json:"includePeers,omitempty"`
 		IncludeAccumulate *bool   `json:"includeAccumulate,omitempty"`
+		IncludeLightBlock *bool   `json:"includeLightBlock,omitempty"`
+		Height            uint64  `json:"height,omitempty"`
 		ExtraData         *string `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -5450,6 +5454,12 @@ func (v *ConsensusStatusRequest) MarshalJSON() ([]byte, error) {
 	}
 	if !(v.ConsensusStatusOptions.IncludeAccumulate == nil) {
 		u.IncludeAccumulate = v.ConsensusStatusOptions.IncludeAccumulate
+	}
+	if !(v.ConsensusStatusOptions.IncludeLightBlock == nil) {
+		u.IncludeLightBlock = v.ConsensusStatusOptions.IncludeLightBlock
+	}
+	if !(v.ConsensusStatusOptions.Height == 0) {
+		u.Height = v.ConsensusStatusOptions.Height
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -6156,6 +6166,8 @@ func (v *ConsensusStatusRequest) UnmarshalJSON(data []byte) error {
 		Partition         string  `json:"partition,omitempty"`
 		IncludePeers      *bool   `json:"includePeers,omitempty"`
 		IncludeAccumulate *bool   `json:"includeAccumulate,omitempty"`
+		IncludeLightBlock *bool   `json:"includeLightBlock,omitempty"`
+		Height            uint64  `json:"height,omitempty"`
 		ExtraData         *string `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -6163,6 +6175,8 @@ func (v *ConsensusStatusRequest) UnmarshalJSON(data []byte) error {
 	u.Partition = v.ConsensusStatusOptions.Partition
 	u.IncludePeers = v.ConsensusStatusOptions.IncludePeers
 	u.IncludeAccumulate = v.ConsensusStatusOptions.IncludeAccumulate
+	u.IncludeLightBlock = v.ConsensusStatusOptions.IncludeLightBlock
+	u.Height = v.ConsensusStatusOptions.Height
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -6174,6 +6188,8 @@ func (v *ConsensusStatusRequest) UnmarshalJSON(data []byte) error {
 	v.ConsensusStatusOptions.Partition = u.Partition
 	v.ConsensusStatusOptions.IncludePeers = u.IncludePeers
 	v.ConsensusStatusOptions.IncludeAccumulate = u.IncludeAccumulate
+	v.ConsensusStatusOptions.IncludeLightBlock = u.IncludeLightBlock
+	v.ConsensusStatusOptions.Height = u.Height
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err
