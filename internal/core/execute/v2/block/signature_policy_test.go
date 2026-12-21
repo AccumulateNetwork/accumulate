@@ -128,7 +128,7 @@ func (f *voteFixture) record(sig protocol.Signature, path []*url.URL) {
 
 func (f *voteFixture) result() *chain.AuthVote {
 	f.t.Helper()
-	v, err := f.ctx.signerWillVote(f.batch, f.txn, f.page.Url)
+	v, err := f.ctx.signerWillVote(f.batch, f.txn, f.page.Url, nil)
 	require.NoError(f.t, err)
 	return v
 }
@@ -400,6 +400,72 @@ func TestSigPolicyPathOrder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With a route (from V2Wallops), only the entries of that delegation route are
+// counted, and families are not borrowed from another route.
+func TestSigPolicyVoteForRoute(t *testing.T) {
+	route := func(p ...*url.URL) *[32]byte {
+		h := (&database.SignatureSetEntry{Path: p}).PathHash()
+		return &h
+	}
+	voteFor := func(f *voteFixture, r *[32]byte) *chain.AuthVote {
+		t.Helper()
+		v, err := f.ctx.signerWillVote(f.batch, f.txn, f.page.Url, r)
+		require.NoError(t, err)
+		return v
+	}
+	x1 := protocol.AccountUrl("x1", "book", "1")
+	EM := fams(famE, famM)
+
+	t.Run("A route does not borrow another route's signatures", func(t *testing.T) {
+		f := newVoteFixture(t, protocol.ExecutorVersionV2Wallops, 2).policy(nil, EM).thresholds(2, 0, 0)
+		f.key(ed, accept)
+		f.key(ml, accept)
+		f.key(ed, accept, x1)
+
+		require.Nil(t, voteFor(f, route(x1)))
+		v := voteFor(f, route())
+		require.NotNil(t, v)
+		require.Equal(t, accept, v.Vote)
+		require.Equal(t, EM, v.Families)
+
+		// Without a route the first path that votes gives the vote
+		f.requireVote(accept, EM)
+	})
+
+	t.Run("Each route gives its own vote and families", func(t *testing.T) {
+		a := []*url.URL{protocol.AccountUrl("a", "book", "1")}
+		b := []*url.URL{protocol.AccountUrl("b", "book", "1")}
+		f := newVoteFixture(t, protocol.ExecutorVersionV2Wallops, 3)
+		f.key(ed, accept, a...)
+		f.key(ml, reject, b...)
+
+		v := voteFor(f, route(a...))
+		require.NotNil(t, v)
+		require.Equal(t, accept, v.Vote)
+		require.Equal(t, fams(famE), v.Families)
+
+		v = voteFor(f, route(b...))
+		require.NotNil(t, v)
+		require.Equal(t, reject, v.Vote)
+		require.Equal(t, fams(famM), v.Families)
+
+		require.Nil(t, voteFor(f, route(x1)))
+	})
+
+	t.Run("Before V2Wallops a route is counted on its own", func(t *testing.T) {
+		f := newVoteFixture(t, protocol.ExecutorVersionV2Starbase, 2).thresholds(2, 0, 0)
+		f.key(ed, accept)
+		f.key(ml, accept)
+		f.key(ed, accept, x1)
+
+		require.Nil(t, voteFor(f, route(x1)))
+		v := voteFor(f, route())
+		require.NotNil(t, v)
+		require.Equal(t, accept, v.Vote)
+		require.Nil(t, v.Families)
+	})
 }
 
 func TestSigPolicyVoteBeforeWallops(t *testing.T) {
