@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.4.6.13
+
+More malformed input is refused instead of crashing the node, and admission
+is tightened. It touches only validation, decoding, the mempool and logging:
+no executor version change, no encoding change. Upgrade validators before
+followers: a 1.4.6.13 node refuses some messages that 1.4.6.12 accepts, so a
+1.4.6.13 follower must not follow a 1.4.6.12 validator. Replaying mainnet
+history gives the same results.
+
+- A panic in CheckTx refuses the message instead of stopping the node (#4671)
+- Decoders no longer allocate from a length they have not read: record keys,
+  message and key-value streams, snapshots and the BPT (#4637)
+- Nested messages are checked at every depth; a delegated signature with no
+  delegator, or a credit payment with no transaction ID, is refused (#4667)
+- A remote signature with no inner signature is refused even when the
+  message names its transaction (#4660)
+- CheckTx recheck skips signature verification (#4668), admission requires
+  the full signature fee (#4669), and bundle messages are indexed by hash
+  (#4670)
+- Private keys are no longer written to the log (#4494)
+
 ## 1.4.6.12
 
 Malformed messages are refused instead of crashing the node. It touches only
