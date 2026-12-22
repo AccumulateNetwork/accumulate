@@ -122,7 +122,7 @@ func (r *Reader) readRaw(field uint, n uint64) ([]byte, bool) {
 	// declared length up front; let the buffer grow with the data actually
 	// read.
 	if !hasLen && n > maxUncheckedAlloc {
-		v, err := readFullGrowing(r.r, n)
+		v, _, err := ReadFull(r.r, n)
 		r.didRead(field, err, "failed to read field")
 		return v, err == nil
 	}
@@ -131,22 +131,6 @@ func (r *Reader) readRaw(field uint, n uint64) ([]byte, bool) {
 	_, err := io.ReadFull(r.r, v)
 	r.didRead(field, err, "failed to read field")
 	return v, err == nil
-}
-
-// maxUncheckedAlloc is the largest declared length [Reader] allocates up front
-// when the underlying reader cannot report how many bytes remain.
-const maxUncheckedAlloc = 1 << 16
-
-// readFullGrowing reads exactly n bytes, like [io.ReadFull] with a buffer of
-// length n, and returns the same errors, but allocates in proportion to the
-// bytes actually read rather than to n.
-func readFullGrowing(rd io.Reader, n uint64) ([]byte, error) {
-	buf := new(bytes.Buffer)
-	m, err := io.CopyN(buf, rd, int64(n))
-	if err == io.EOF && m > 0 {
-		err = io.ErrUnexpectedEOF
-	}
-	return buf.Bytes(), err
 }
 
 func (r *Reader) readLimited(field uint, n uint64) (BytesReader, bool) {
