@@ -17,6 +17,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/logging"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
@@ -100,8 +101,16 @@ func (t *TransactionContext) processTransaction(batch *database.Batch) (*protoco
 		return t.recordFailedTransaction(batch, delivery, err)
 	}
 
-	// Do extra processing for special network accounts
-	err = x.processNetworkAccountUpdates(st, delivery, principal)
+	// Do extra processing for special network accounts. Once the network turns
+	// on KourouPatch1 an update is staged on a copy of the pending globals,
+	// kept only if the transaction succeeds, so a refused or failed
+	// transaction cannot change the globals the next block takes.
+	pending := &x.globals.Pending
+	staged := x.globals.Active.KourouPatchEnabled(network.KourouPatch1) && x.mayChangePending(delivery.Transaction)
+	if staged {
+		pending = x.globals.Pending.Copy()
+	}
+	err = x.processNetworkAccountUpdates(st, delivery, principal, pending)
 	if err != nil {
 		return t.recordFailedTransaction(batch, delivery, err)
 	}
@@ -111,6 +120,9 @@ func (t *TransactionContext) processTransaction(batch *database.Batch) (*protoco
 	if err != nil {
 		err = fmt.Errorf("commit: %w", err)
 		return t.recordFailedTransaction(batch, delivery, err)
+	}
+	if staged {
+		x.globals.Pending = *pending
 	}
 
 	return t.recordSuccessfulTransaction(batch, state, delivery, result)
