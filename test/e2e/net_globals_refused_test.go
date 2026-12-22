@@ -38,9 +38,12 @@ func TestRefusedVersionActivationLeavesVersion(t *testing.T) {
 
 		CreditCredits(t, sim.Database("BVN0"), PartitionUrl("BVN0").JoinPath(Operators, "1"), 1e9)
 
+		// VNext is above V2Wallops, which admission refuses before V2Wallops
+		// (AIP-061 wire elements), so the activation would not reach the
+		// block. V2Starbase does, and is refused there as VNext is on main.
 		st := sim.SubmitTxnSuccessfully(MustBuild(t,
 			build.Transaction().For(PartitionUrl("BVN0")).
-				ActivateProtocolVersion(ExecutorVersionVNext).
+				ActivateProtocolVersion(ExecutorVersionV2Starbase).
 				SignWith(PartitionUrl("BVN0"), Operators, "1").Version(1).Timestamp(1).Signer(sim.SignWithNode("BVN0", 0))))
 
 		sim.StepUntil(
@@ -49,7 +52,7 @@ func TestRefusedVersionActivationLeavesVersion(t *testing.T) {
 
 		dn := GetAccount[*SystemLedger](t, sim.Database(Directory), DnUrl().JoinPath(Ledger))
 		for _, v := range dn.BvnExecutorVersions {
-			if v.Version == ExecutorVersionVNext {
+			if v.Version == ExecutorVersionV2Starbase {
 				return true
 			}
 		}
