@@ -25,13 +25,14 @@ type pathTally struct {
 }
 
 // signerVoteWithFamilies computes the vote of a signer and the families of
-// that vote (AIP-058 section 5). The paths of the signature set are evaluated
-// in ascending order of their path hash and the first path that produces a
-// vote gives the signer's vote. For a page whose book has a policy, only the
-// entries the policy counts are counted and an Accept or Reject vote requires
-// the families of the entries with that vote to cover the required families.
-// If route is not nil, only the signatures made for that delegation route are
-// counted. MUST NOT MODIFY STATE.
+// that vote (AIP-058 section 5). If route is not nil, only the signatures made
+// for that delegation route are counted, as every vote from authorityWillVote
+// is (KourouPatch1, included from V2Starbase). Otherwise the paths of the
+// signature set are evaluated in ascending order of their path hash and the
+// first path that produces a vote gives the signer's vote. For a page whose
+// book has a policy, only the entries the policy counts are counted and an
+// Accept or Reject vote requires the families of the entries with that vote to
+// cover the required families. MUST NOT MODIFY STATE.
 func (m *MessageContext) signerVoteWithFamilies(batch *database.Batch, transaction *protocol.Transaction, signer protocol.Signer, route *[32]byte) (*chain.AuthVote, error) {
 	signerUrl := signer.GetUrl()
 
@@ -105,7 +106,8 @@ func (m *MessageContext) signerVoteWithFamilies(batch *database.Batch, transacti
 		p.families[vote] = protocol.SignatureFamilySetUnion(p.families[vote], families)
 	}
 
-	// Evaluate the paths in ascending order of their path hash
+	// Evaluate the paths in ascending order of their path hash. With a route
+	// there is at most one.
 	hashes := make([][32]byte, 0, len(paths))
 	for h := range paths {
 		hashes = append(hashes, h)
