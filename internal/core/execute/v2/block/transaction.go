@@ -9,6 +9,7 @@ package block
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/internal"
@@ -57,6 +58,20 @@ func (t *TransactionContext) processTransaction(batch *database.Batch) (*protoco
 		t.transaction.Header.Expire.AtTime != nil &&
 		t.Block.Time.After(*t.transaction.Header.Expire.AtTime) {
 		return t.recordFailedTransaction(batch, delivery, errors.Expired.With("transaction deadline exceeded"))
+	}
+
+	// Once the network turns on KourouPatch1, a transaction executes only on
+	// the partition its principal routes to
+	if t.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		part, err := x.Router.RouteAccount(delivery.Transaction.Header.Principal)
+		if err != nil {
+			err = errors.BadRequest.WithFormat("route principal: %w", err)
+			return t.recordFailedTransaction(batch, delivery, err)
+		}
+		if !strings.EqualFold(part, x.Describe.PartitionId) {
+			err = errors.BadRequest.WithFormat("principal %v routes to %s, not %s", delivery.Transaction.Header.Principal, part, x.Describe.PartitionId)
+			return t.recordFailedTransaction(batch, delivery, err)
+		}
 	}
 
 	// Load the principal
