@@ -9,7 +9,7 @@ package abci
 import (
 	"bytes"
 	"context"
-	_ "crypto/sha256"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -522,7 +522,19 @@ func (app *Accumulator) beginBlock(req RequestBeginBlock) error {
 //
 // Verifies the transaction is sane.
 func (app *Accumulator) CheckTx(_ context.Context, req *abci.RequestCheckTx) (rct *abci.ResponseCheckTx, err error) {
-	defer app.recover()
+	// A panic while checking a transaction must not stop the node (#4671).
+	// CheckTx only decides whether a transaction enters the mempool: it does
+	// not change state and its result is not part of consensus, so refusing the
+	// transaction is safe. Block execution (FinalizeBlock) still treats a panic
+	// as fatal, since skipping it there could make nodes diverge.
+	var msgTypes []string
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		rct, err = app.refusePanickedCheckTx(req, msgTypes, r), nil
+	}()
 
 	_, span := app.Tracer.Start(context.Background(), "CheckTx")
 	defer span.End()
@@ -540,6 +552,7 @@ func (app *Accumulator) CheckTx(_ context.Context, req *abci.RequestCheckTx) (rc
 	}
 
 	messages, results, respData, err := executeTransactions(app.logger.With("operation", "CheckTx"), func(envelope *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+		msgTypes = messageTypes(envelope)
 		return app.Executor.Validate(envelope, req.Type == abci.CheckTxType_Recheck)
 	}, req.Tx)
 	if err != nil {
@@ -618,6 +631,60 @@ func (app *Accumulator) CheckTx(_ context.Context, req *abci.RequestCheckTx) (rc
 	}
 
 	return &resp, nil
+}
+
+// refusePanickedCheckTx logs a panic recovered during CheckTx and returns a
+// response that refuses the transaction. It logs the panic, the kind of check,
+// the hash of the transaction, the types of its messages, and the stack; it
+// does not log the transaction itself.
+func (app *Accumulator) refusePanickedCheckTx(req *abci.RequestCheckTx, msgTypes []string, r any) *abci.ResponseCheckTx {
+	var err error
+	if e, ok := r.(error); ok {
+		err = fmt.Errorf("panicked: %w", e)
+	} else {
+		err = fmt.Errorf("panicked: %v", r)
+	}
+
+	kind := "new"
+	if req.Type == abci.CheckTxType_Recheck {
+		kind = "recheck"
+	}
+	hash := sha256.Sum256(req.Tx)
+	app.logger.Error("Recovered from a panic in CheckTx; refusing the transaction",
+		"error", err,
+		"check", kind,
+		"tx", logging.AsHex(hash),
+		"messages", msgTypes,
+		"stack", string(debug.Stack()))
+
+	b, _ := errors.InternalError.WithFormat("checking the transaction failed: %w", err).MarshalJSON()
+	return &abci.ResponseCheckTx{
+		Code: uint32(protocol.ErrorCodeFailed),
+		Info: string(b),
+		Log:  string(b),
+	}
+}
+
+// messageTypes lists the types of the envelope's messages for logging. It
+// never panics: a message it cannot describe is listed as unknown.
+func messageTypes(envelope *messaging.Envelope) []string {
+	types := make([]string, 0, len(envelope.Messages))
+	for _, msg := range envelope.Messages {
+		types = append(types, messageType(msg))
+	}
+	return types
+}
+
+func messageType(msg messaging.Message) (s string) {
+	defer func() {
+		if recover() != nil {
+			s = fmt.Sprintf("unknown (%T)", msg)
+		}
+	}()
+	if msg == nil {
+		return "nil"
+	}
+	return msg.Type().String()
 }
 
 // DeliverTx implements github.com/cometbft/cometbft/abci/types.Application.
