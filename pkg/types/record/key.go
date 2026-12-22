@@ -295,14 +295,16 @@ func (k *Key) UnmarshalBinaryV2(dec *binary2.Decoder) error {
 		return errors.UnknownError.WithFormat("decode Key: %w", err)
 	}
 
-	// Allocate the values list
-	k.values = make([]any, n)
+	// Do not allocate the values list from the declared count: the count is
+	// untrusted. Grow the list as components are actually read; every
+	// component consumes input, so the input bounds the allocation.
+	k.values = make([]any, 0, initialKeyCap(n))
 
 	// For each field, read the type code then read its value. The encoding
 	// reader expects values to be prefixed with field numbers, and has certain
 	// requirements for those field numbers, so this approach requires a certain
 	// amount of hackiness. This is an abuse but 🤷 it works.
-	for i := range k.values {
+	for i := uint64(0); i < n; i++ {
 		// Read the type code
 		v, err := dec.Field()
 		if err != nil {
@@ -322,7 +324,7 @@ func (k *Key) UnmarshalBinaryV2(dec *binary2.Decoder) error {
 		}
 
 		// Put the value in the key
-		k.values[i] = p.Value()
+		k.values = append(k.values, p.Value())
 	}
 
 	err = dec.EndObject()
@@ -346,15 +348,18 @@ func (k *Key) UnmarshalBinaryFrom(rd io.Reader) error {
 		return errors.UnknownError.WithFormat("decode Key: %w", err)
 	}
 
-	// Allocate a key
-	k.values = make([]any, n)
+	// Do not allocate the key from the declared count: the count is
+	// untrusted. Grow the list as components are actually read; every
+	// component consumes at least its type code from the input, so the input
+	// bounds both the allocation and the number of iterations.
+	k.values = make([]any, 0, initialKeyCap(n))
 
 	// For each field, read the type code then read its value. The encoding
 	// reader expects values to be prefixed with field numbers, and has certain
 	// requirements for those field numbers, so this approach requires a certain
 	// amount of hackiness. This is an abuse but 🤷 it works.
 	r := encoding.NewReader(br)
-	for i := range k.values {
+	for i := uint64(0); i < n; i++ {
 		// Read the type code
 		v, err := binary.ReadUvarint(br)
 		if err != nil {
@@ -368,10 +373,13 @@ func (k *Key) UnmarshalBinaryFrom(rd io.Reader) error {
 		}
 
 		// Read the value using the encoding reader
-		p.ReadBinary(r)
+		err = p.ReadBinary(r)
+		if err != nil {
+			return errors.UnknownError.WithFormat("decode Key: %w", err)
+		}
 
 		// Put the value in the key
-		k.values[i] = p.Value()
+		k.values = append(k.values, p.Value())
 	}
 
 	// Finish up
@@ -380,6 +388,19 @@ func (k *Key) UnmarshalBinaryFrom(rd io.Reader) error {
 		return errors.UnknownError.WithFormat("decode Key: %w", err)
 	}
 	return nil
+}
+
+// maxInitialKeyCap caps the capacity preallocated for a decoded key. Real keys
+// have a handful of components; longer keys grow by appending.
+const maxInitialKeyCap = 16
+
+// initialKeyCap returns the capacity to preallocate for a key that declares n
+// components, without trusting n.
+func initialKeyCap(n uint64) int {
+	if n > maxInitialKeyCap {
+		return maxInitialKeyCap
+	}
+	return int(n)
 }
 
 // MarshalJSON marshals the key to JSON.
