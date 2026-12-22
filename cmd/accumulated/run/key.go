@@ -22,14 +22,32 @@ import (
 )
 
 func (k *RawPrivateKey) get(inst *Instance) (address.Address, error) {
-	inst.logger.Info("Loading RawPrivateKey", "address", k.Address)
+	// For a raw key the address IS the private key (AS1..., Fs..., etc), so it
+	// must never be logged. Log the public key hash instead (#4494).
 	addr, err := address.Parse(k.Address)
 	if err != nil {
-		inst.logger.Error("Failed to parse RawPrivateKey address", "address", k.Address, "error", err)
+		// The parse error does not include the input, so it is safe to log.
+		inst.logger.Error("Failed to parse RawPrivateKey", "error", err)
 		return nil, err
 	}
-	inst.logger.Info("RawPrivateKey loaded successfully", "address", k.Address)
+	inst.logger.Info("Loaded RawPrivateKey", "type", addr.GetType(), "public-key-hash", keyFingerprint(addr))
 	return addr, nil
+}
+
+// keyFingerprint returns a printable identifier for a key that never reveals
+// the private key: the key-hash address of its public key, if one can be
+// derived, and a placeholder otherwise.
+func keyFingerprint(addr address.Address) string {
+	if pub, ok := addr.GetPublicKey(); ok {
+		return (&address.PublicKey{Type: addr.GetType(), Key: pub}).String()
+	}
+	if _, ok := addr.GetPrivateKey(); ok {
+		return "<redacted>"
+	}
+	if hash, ok := addr.GetPublicKeyHash(); ok {
+		return (&address.PublicKeyHash{Type: addr.GetType(), Hash: hash}).String()
+	}
+	return "<unknown>"
 }
 
 func (k *TransientPrivateKey) get(inst *Instance) (address.Address, error) {
