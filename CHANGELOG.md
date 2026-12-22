@@ -11,8 +11,8 @@ Deployed to mainnet and Kermit before publication.
 - A block anchor without a signature is refused, with or without a
   collection proof (found in !1325)
   - It passed CheckTx and then stopped every node executing the block.
-- A signature request or credit payment with no cause no longer stops the
-  node at commit.
+- A signature request with no cause no longer stops the node at commit. (A
+  credit payment with no cause was already refused.)
 - A message whose ID names no account (a nil signer, source network,
   destination or authority) is refused instead of crashing the node when its
   result is encoded.

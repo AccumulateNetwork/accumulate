@@ -155,6 +155,14 @@ type multiBlock struct {
 	Block
 }
 
+// Normalize normalizes an envelope as the active block does.
+func (b *multiBlock) Normalize(envelope *messaging.Envelope) ([]messaging.Message, error) {
+	if n, ok := b.Block.(execute.EnvelopeNormalizer); ok {
+		return n.Normalize(envelope)
+	}
+	return envelope.Normalize()
+}
+
 func (b *multiBlock) Close() (BlockState, error) {
 	s, err := b.Block.Close()
 	if err != nil {

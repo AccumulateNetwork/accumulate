@@ -20,8 +20,12 @@ import (
 )
 
 type executeFunc func(*messaging.Envelope) ([]*protocol.TransactionStatus, error)
+type normalizeFunc func(*messaging.Envelope) ([]messaging.Message, error)
 
-func executeTransactions(logger log.Logger, execute executeFunc, raw []byte) ([]messaging.Message, []*protocol.TransactionStatus, []byte, error) {
+// executeTransactions decodes and normalizes an envelope and executes it.
+// normalize must normalize as execute does, so that an envelope is refused
+// here exactly when execute would refuse it.
+func executeTransactions(logger log.Logger, normalize normalizeFunc, execute executeFunc, raw []byte) ([]messaging.Message, []*protocol.TransactionStatus, []byte, error) {
 	hash := sha256.Sum256(raw)
 	envelope := new(messaging.Envelope)
 	err := envelope.UnmarshalBinary(raw)
@@ -30,7 +34,7 @@ func executeTransactions(logger log.Logger, execute executeFunc, raw []byte) ([]
 		return nil, nil, nil, errors.UnknownError.WithFormat("decoding envelopes: %w", err)
 	}
 
-	deliveries, err := envelope.Normalize()
+	deliveries, err := normalize(envelope)
 	if err != nil {
 		logger.Info("Failed to normalize envelope", "tx", logging.AsHex(hash), "error", err)
 		return nil, nil, nil, errors.UnknownError.Wrap(err)
