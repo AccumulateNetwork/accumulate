@@ -507,6 +507,7 @@ func (app *Accumulator) beginBlock(req RequestBeginBlock) error {
 		Time:       req.Header.Time,
 		CommitInfo: &req.LastCommitInfo,
 		Evidence:   req.ByzantineValidators,
+		Hash:       req.Header.Hash,
 	})
 	if err != nil {
 		return err

@@ -94,6 +94,26 @@ func (block *Block) Close() (execute.BlockState, error) {
 		}
 	}
 
+	// Once the network turns on KourouPatch1, record the hash of every block
+	// that changes state on the block hash chain, so a past block can be
+	// proven from a later state root. The chain is anchored into the root
+	// chain below, beside the bpt chain.
+	//
+	// A block without a 32-byte hash is refused rather than skipped: skipping
+	// would leave this node's chain one entry short of every node that had the
+	// hash, and the state roots would diverge with nothing to say why.
+	recordBlockHash := block.Executor.globals.Active.KourouPatchEnabled(network.KourouPatch1)
+	if recordBlockHash {
+		hash := block.Params().Hash
+		if len(hash) != 32 {
+			return nil, errors.InternalError.WithFormat("block %d has a %d-byte consensus hash, want 32", block.Index, len(hash))
+		}
+		err := ledger.BlockHashChain().Inner().AddEntry(hash, false)
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("record block hash: %w", err)
+		}
+	}
+
 	m.logger.Debug("Committing",
 		"module", "block",
 		"height", block.Index,
@@ -217,6 +237,17 @@ func (block *Block) Close() (execute.BlockState, error) {
 		err = anchorOutcomeChain(rootChain, ledger.OutcomeChain(), block.Index)
 		if err != nil {
 			return nil, errors.UnknownError.WithFormat("anchor the outcome chain: %w", err)
+		}
+	}
+
+	// Anchor the block hash chain into the root chain, as the bpt chain is
+	// above and for the same reason: the loop over changed chains skips the
+	// ledger, which owns both. Without the anchor an entry would be provable
+	// only through the ledger's state hash, and never by a root-chain receipt.
+	if recordBlockHash {
+		_, _, err = addChainAnchor(rootChain, ledger.BlockHashChain(), block.Index)
+		if err != nil {
+			return nil, errors.UnknownError.WithFormat("anchor the block hash chain: %w", err)
 		}
 	}
 

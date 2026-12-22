@@ -93,6 +93,9 @@ type BlockParams struct {
 	Time       time.Time
 	CommitInfo *abcitypes.CommitInfo
 	Evidence   []abcitypes.Misbehavior
+
+	// Hash is the hash of the block, as consensus decided it.
+	Hash []byte
 }
 
 // A Block is the context in which messages are processed.
