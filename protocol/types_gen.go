@@ -420,6 +420,18 @@ type EnableAccountAuthOperation struct {
 	extraData []byte
 }
 
+// ExecutorActivation is a change of the executor version or the KourouPatch level.
+type ExecutorActivation struct {
+	fieldsSet []bool
+	// Version is the executor version.
+	Version ExecutorVersion `json:"version,omitempty" form:"version" query:"version" validate:"required"`
+	// KourouPatch is the KourouPatch level.
+	KourouPatch uint64 `json:"kourouPatch,omitempty" form:"kourouPatch" query:"kourouPatch" validate:"required"`
+	// BlockIndex is the first block executed under it.
+	BlockIndex uint64 `json:"blockIndex,omitempty" form:"blockIndex" query:"blockIndex" validate:"required"`
+	extraData  []byte
+}
+
 type ExpireOptions struct {
 	fieldsSet []bool
 	AtTime    *time.Time `json:"atTime,omitempty" form:"atTime" query:"atTime"`
@@ -1040,7 +1052,9 @@ type SystemLedger struct {
 	ExecutorVersion ExecutorVersion `json:"executorVersion,omitempty" form:"executorVersion" query:"executorVersion"`
 	// BvnExecutorVersions is the active executor version of each BVN.
 	BvnExecutorVersions []*PartitionExecutorVersion `json:"bvnExecutorVersions,omitempty" form:"bvnExecutorVersions" query:"bvnExecutorVersions" validate:"required"`
-	extraData           []byte
+	// Activations lists each change of the executor version or the KourouPatch level and the first block executed under it, from KourouPatch1 on.
+	Activations []*ExecutorActivation `json:"activations,omitempty" form:"activations" query:"activations"`
+	extraData   []byte
 }
 
 type SystemWriteData struct {
@@ -2335,6 +2349,22 @@ func (v *EnableAccountAuthOperation) Copy() *EnableAccountAuthOperation {
 
 func (v *EnableAccountAuthOperation) CopyAsInterface() interface{} { return v.Copy() }
 
+func (v *ExecutorActivation) Copy() *ExecutorActivation {
+	u := new(ExecutorActivation)
+
+	u.Version = v.Version
+	u.KourouPatch = v.KourouPatch
+	u.BlockIndex = v.BlockIndex
+	if len(v.extraData) > 0 {
+		u.extraData = make([]byte, len(v.extraData))
+		copy(u.extraData, v.extraData)
+	}
+
+	return u
+}
+
+func (v *ExecutorActivation) CopyAsInterface() interface{} { return v.Copy() }
+
 func (v *ExpireOptions) Copy() *ExpireOptions {
 	u := new(ExpireOptions)
 
@@ -3568,6 +3598,13 @@ func (v *SystemLedger) Copy() *SystemLedger {
 		v := v
 		if v != nil {
 			u.BvnExecutorVersions[i] = (v).Copy()
+		}
+	}
+	u.Activations = make([]*ExecutorActivation, len(v.Activations))
+	for i, v := range v.Activations {
+		v := v
+		if v != nil {
+			u.Activations[i] = (v).Copy()
 		}
 	}
 	if len(v.extraData) > 0 {
@@ -5011,6 +5048,20 @@ func (v *EnableAccountAuthOperation) Equal(u *EnableAccountAuthOperation) bool {
 	return true
 }
 
+func (v *ExecutorActivation) Equal(u *ExecutorActivation) bool {
+	if !(v.Version == u.Version) {
+		return false
+	}
+	if !(v.KourouPatch == u.KourouPatch) {
+		return false
+	}
+	if !(v.BlockIndex == u.BlockIndex) {
+		return false
+	}
+
+	return true
+}
+
 func (v *ExpireOptions) Equal(u *ExpireOptions) bool {
 	switch {
 	case v.AtTime == u.AtTime:
@@ -6288,6 +6339,14 @@ func (v *SystemLedger) Equal(u *SystemLedger) bool {
 	}
 	for i := range v.BvnExecutorVersions {
 		if !((v.BvnExecutorVersions[i]).Equal(u.BvnExecutorVersions[i])) {
+			return false
+		}
+	}
+	if len(v.Activations) != len(u.Activations) {
+		return false
+	}
+	for i := range v.Activations {
+		if !((v.Activations[i]).Equal(u.Activations[i])) {
 			return false
 		}
 	}
@@ -9798,6 +9857,73 @@ func (v *EnableAccountAuthOperation) IsValid() error {
 		errs = append(errs, "field Authority is missing")
 	} else if v.Authority == nil {
 		errs = append(errs, "field Authority is not set")
+	}
+
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(errs[0])
+	default:
+		return errors.New(strings.Join(errs, "; "))
+	}
+}
+
+var fieldNames_ExecutorActivation = []string{
+	1: "Version",
+	2: "KourouPatch",
+	3: "BlockIndex",
+}
+
+func (v *ExecutorActivation) MarshalBinary() ([]byte, error) {
+	if v == nil {
+		return []byte{encoding.EmptyObject}, nil
+	}
+
+	buffer := encoding.GetBuffer()
+	defer encoding.PutBuffer(buffer)
+
+	writer := encoding.NewWriter(buffer)
+
+	if !(v.Version == 0) {
+		writer.WriteEnum(1, v.Version)
+	}
+	if !(v.KourouPatch == 0) {
+		writer.WriteUint(2, v.KourouPatch)
+	}
+	if !(v.BlockIndex == 0) {
+		writer.WriteUint(3, v.BlockIndex)
+	}
+
+	_, _, err := writer.Reset(fieldNames_ExecutorActivation)
+	if err != nil {
+		return nil, encoding.Error{E: err}
+	}
+	buffer.Write(v.extraData)
+
+	// Return a copy since the buffer will be reused
+	result := make([]byte, buffer.Len())
+	copy(result, buffer.Bytes())
+	return result, nil
+}
+
+func (v *ExecutorActivation) IsValid() error {
+	var errs []string
+
+	if len(v.fieldsSet) > 0 && !v.fieldsSet[0] {
+		errs = append(errs, "field Version is missing")
+	} else if v.Version == 0 {
+		errs = append(errs, "field Version is not set")
+	}
+	if len(v.fieldsSet) > 1 && !v.fieldsSet[1] {
+		errs = append(errs, "field KourouPatch is missing")
+	} else if v.KourouPatch == 0 {
+		errs = append(errs, "field KourouPatch is not set")
+	}
+	if len(v.fieldsSet) > 2 && !v.fieldsSet[2] {
+		errs = append(errs, "field BlockIndex is missing")
+	} else if v.BlockIndex == 0 {
+		errs = append(errs, "field BlockIndex is not set")
 	}
 
 	switch len(errs) {
@@ -14092,15 +14218,16 @@ func (v *SystemGenesis) IsValid() error {
 }
 
 var fieldNames_SystemLedger = []string{
-	1: "Type",
-	2: "Url",
-	3: "Index",
-	4: "Timestamp",
-	5: "AcmeBurnt",
-	6: "PendingUpdates",
-	7: "Anchor",
-	8: "ExecutorVersion",
-	9: "BvnExecutorVersions",
+	1:  "Type",
+	2:  "Url",
+	3:  "Index",
+	4:  "Timestamp",
+	5:  "AcmeBurnt",
+	6:  "PendingUpdates",
+	7:  "Anchor",
+	8:  "ExecutorVersion",
+	9:  "BvnExecutorVersions",
+	10: "Activations",
 }
 
 func (v *SystemLedger) MarshalBinary() ([]byte, error) {
@@ -14140,6 +14267,11 @@ func (v *SystemLedger) MarshalBinary() ([]byte, error) {
 	if !(len(v.BvnExecutorVersions) == 0) {
 		for _, v := range v.BvnExecutorVersions {
 			writer.WriteValue(9, v.MarshalBinary)
+		}
+	}
+	if !(len(v.Activations) == 0) {
+		for _, v := range v.Activations {
+			writer.WriteValue(10, v.MarshalBinary)
 		}
 	}
 
@@ -17677,6 +17809,35 @@ func (v *EnableAccountAuthOperation) UnmarshalFieldsFrom(reader *encoding.Reader
 	return nil
 }
 
+func (v *ExecutorActivation) UnmarshalBinary(data []byte) error {
+	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
+}
+
+func (v *ExecutorActivation) UnmarshalBinaryFrom(rd io.Reader) error {
+	reader := encoding.NewReader(rd)
+
+	if x := new(ExecutorVersion); reader.ReadEnum(1, x) {
+		v.Version = *x
+	}
+	if x, ok := reader.ReadUint(2); ok {
+		v.KourouPatch = x
+	}
+	if x, ok := reader.ReadUint(3); ok {
+		v.BlockIndex = x
+	}
+
+	seen, err := reader.Reset(fieldNames_ExecutorActivation)
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	v.fieldsSet = seen
+	v.extraData, err = reader.ReadAll()
+	if err != nil {
+		return encoding.Error{E: err}
+	}
+	return nil
+}
+
 func (v *ExpireOptions) UnmarshalBinary(data []byte) error {
 	return v.UnmarshalBinaryFrom(bytes.NewReader(data))
 }
@@ -20094,6 +20255,13 @@ func (v *SystemLedger) UnmarshalFieldsFrom(reader *encoding.Reader) error {
 			break
 		}
 	}
+	for {
+		if x := new(ExecutorActivation); reader.ReadValue(10, x.UnmarshalBinaryFrom) {
+			v.Activations = append(v.Activations, x)
+		} else {
+			break
+		}
+	}
 
 	seen, err := reader.Reset(fieldNames_SystemLedger)
 	if err != nil {
@@ -21424,6 +21592,12 @@ func init() {
 	}, "EnableAccountAuthOperation", "enableAccountAuthOperation")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
+		encoding.NewTypeField("version", "string"),
+		encoding.NewTypeField("kourouPatch", "uint64"),
+		encoding.NewTypeField("blockIndex", "uint64"),
+	}, "ExecutorActivation", "executorActivation")
+
+	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
 		encoding.NewTypeField("atTime", "string"),
 	}, "ExpireOptions", "expireOptions")
 
@@ -21892,6 +22066,7 @@ func init() {
 		encoding.NewTypeField("anchor", "AnchorBody"),
 		encoding.NewTypeField("executorVersion", "string"),
 		encoding.NewTypeField("bvnExecutorVersions", "PartitionExecutorVersion[]"),
+		encoding.NewTypeField("activations", "ExecutorActivation[]"),
 	}, "SystemLedger", "systemLedger")
 
 	encoding.RegisterTypeDefinition(&[]*encoding.TypeField{
@@ -24298,6 +24473,7 @@ func (v *SystemLedger) MarshalJSON() ([]byte, error) {
 		Anchor              *encoding.JsonUnmarshalWith[AnchorBody]      `json:"anchor,omitempty"`
 		ExecutorVersion     ExecutorVersion                              `json:"executorVersion,omitempty"`
 		BvnExecutorVersions encoding.JsonList[*PartitionExecutorVersion] `json:"bvnExecutorVersions,omitempty"`
+		Activations         encoding.JsonList[*ExecutorActivation]       `json:"activations,omitempty"`
 		ExtraData           *string                                      `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -24324,6 +24500,9 @@ func (v *SystemLedger) MarshalJSON() ([]byte, error) {
 	}
 	if !(len(v.BvnExecutorVersions) == 0) {
 		u.BvnExecutorVersions = v.BvnExecutorVersions
+	}
+	if !(len(v.Activations) == 0) {
+		u.Activations = v.Activations
 	}
 	u.ExtraData = encoding.BytesToJSON(v.extraData)
 	return json.Marshal(&u)
@@ -27969,6 +28148,7 @@ func (v *SystemLedger) UnmarshalJSON(data []byte) error {
 		Anchor              *encoding.JsonUnmarshalWith[AnchorBody]      `json:"anchor,omitempty"`
 		ExecutorVersion     ExecutorVersion                              `json:"executorVersion,omitempty"`
 		BvnExecutorVersions encoding.JsonList[*PartitionExecutorVersion] `json:"bvnExecutorVersions,omitempty"`
+		Activations         encoding.JsonList[*ExecutorActivation]       `json:"activations,omitempty"`
 		ExtraData           *string                                      `json:"$epilogue,omitempty"`
 	}{}
 	u.Type = v.Type()
@@ -27980,6 +28160,7 @@ func (v *SystemLedger) UnmarshalJSON(data []byte) error {
 	u.Anchor = &encoding.JsonUnmarshalWith[AnchorBody]{Value: v.Anchor, Func: UnmarshalAnchorBodyJSON}
 	u.ExecutorVersion = v.ExecutorVersion
 	u.BvnExecutorVersions = v.BvnExecutorVersions
+	u.Activations = v.Activations
 	err := json.Unmarshal(data, &u)
 	if err != nil {
 		return err
@@ -28002,6 +28183,7 @@ func (v *SystemLedger) UnmarshalJSON(data []byte) error {
 
 	v.ExecutorVersion = u.ExecutorVersion
 	v.BvnExecutorVersions = u.BvnExecutorVersions
+	v.Activations = u.Activations
 	v.extraData, err = encoding.BytesFromJSON(u.ExtraData)
 	if err != nil {
 		return err

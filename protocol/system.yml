@@ -36,6 +36,13 @@ SystemLedger:
       marshal-as: reference
       pointer: true
       repeatable: true
+    - name: Activations
+      description: lists each change of the executor version or the KourouPatch level and the first block executed under it, from KourouPatch1 on
+      type: ExecutorActivation
+      marshal-as: reference
+      pointer: true
+      repeatable: true
+      optional: true
 
 SyntheticLedger:
   union: { type: account }
@@ -234,6 +241,20 @@ PartitionExecutorVersion:
     - name: Version
       type: ExecutorVersion
       marshal-as: enum
+
+ExecutorActivation:
+  description: is a change of the executor version or the KourouPatch level
+  fields:
+    - name: Version
+      description: is the executor version
+      type: ExecutorVersion
+      marshal-as: enum
+    - name: KourouPatch
+      description: is the KourouPatch level
+      type: uint
+    - name: BlockIndex
+      description: is the first block executed under it
+      type: uint
 
 TransactionOutcome:
   description: is the outcome of a transaction executed by a partition, from KourouPatch1 on. Its hash is an entry of the outcome chain of the partition's ledger
