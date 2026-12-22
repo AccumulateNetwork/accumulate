@@ -296,6 +296,13 @@ func (block *Block) Close() (execute.BlockState, error) {
 		return nil, errors.UnknownError.Wrap(err)
 	}
 
+	// Record an executor version or KourouPatch level that takes effect with
+	// the next block
+	err = block.recordActivation()
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
 	// Retain what this block's BPT update is about to overwrite. A no-op at
 	// the default depth of zero, and it never changes the BPT root, so it
 	// needs no executor-version gate.
@@ -341,6 +348,47 @@ func (block *Block) Close() (execute.BlockState, error) {
 
 	m.logger.Debug("Committed", "module", "block", "height", block.Index, "duration", time.Since(t))
 	return &closedBlock{*block, valUp}, nil
+}
+
+// recordActivation appends to the system ledger the executor version and
+// KourouPatch level that take effect with the next block, if either changes,
+// so the ledger says from which block each change applies. It does so once
+// KourouPatch1 is on, and in the block that turns it on. Under v2-kourou
+// without the patch nothing else is recorded, so blocks executed before the
+// patch replay as they did.
+func (b *Block) recordActivation() error {
+	pending, active := &b.Executor.globals.Pending, &b.Executor.globals.Active
+	turnsOn := pending.ExecutorVersion == active.ExecutorVersion && pending.KourouPatchEnabled(network.KourouPatch1)
+	if !active.KourouPatchEnabled(network.KourouPatch1) && !turnsOn {
+		return nil
+	}
+	if pending.ExecutorVersion == active.ExecutorVersion && kourouPatchLevel(pending) == kourouPatchLevel(active) {
+		return nil
+	}
+
+	record := b.Batch.Account(b.Executor.Describe.Ledger()).Main()
+	var ledger *protocol.SystemLedger
+	err := record.GetAs(&ledger)
+	if err != nil {
+		return errors.UnknownError.WithFormat("load system ledger: %w", err)
+	}
+	ledger.Activations = append(ledger.Activations, &protocol.ExecutorActivation{
+		Version:     pending.ExecutorVersion,
+		KourouPatch: kourouPatchLevel(pending),
+		BlockIndex:  b.Index + 1,
+	})
+	err = record.Put(ledger)
+	if err != nil {
+		return errors.UnknownError.WithFormat("store system ledger: %w", err)
+	}
+	return nil
+}
+
+func kourouPatchLevel(g *network.GlobalValues) uint64 {
+	if g.Globals == nil {
+		return 0
+	}
+	return g.Globals.KourouPatch
 }
 
 func (b *Block) executePostUpdateActions() error {
