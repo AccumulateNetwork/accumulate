@@ -63,7 +63,8 @@ func LoadKey(s string) ed25519.PrivateKey {
 	b, err := os.ReadFile(s)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			Fatalf("%q is neither a file nor a recognized key format", s)
+			// Do not echo s: it may be a mistyped secret key
+			Fatalf("key argument is neither an existing file nor a recognized key format")
 		}
 		Checkf(err, "read key file")
 	}
