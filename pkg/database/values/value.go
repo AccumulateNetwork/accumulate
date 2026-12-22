@@ -125,6 +125,8 @@ func (v *value[T]) Get() (u T, err error) {
 		// Unknown error
 		return zero[T](), errors.UnknownError.Wrap(err)
 
+	// exists repeats the not-found branch below for a value missing from a
+	// parent batch; a change there must be made in exists too
 	case v.allowMissing:
 		// Initialize to an empty value
 		v.value.setNew()
@@ -135,6 +137,48 @@ func (v *value[T]) Get() (u T, err error) {
 		// Not found
 		v.status = valueNotFound
 		return zero[T](), err // Allow NotFoundError to propagate
+	}
+}
+
+// exists reports whether Get would return a value, and leaves v in the state
+// Get would leave it in. Its only difference from Get: when v's store is a
+// parent batch and the parent's value is missing, v is marked missing without
+// building and wrapping a NotFoundError at every batch level. Every other case
+// calls Get. An error is one Get returned, and is never a NotFoundError.
+func (v *value[T]) exists() (bool, error) {
+	switch v.status {
+	case valueNotFound:
+		return false, nil
+	case valueClean, valueDirty:
+		return true, nil
+	}
+
+	// Get logs when debug is set, so only take the fast path without it. A
+	// value that allows missing is never missing, so it always uses Get.
+	if rs, ok := v.store.(RecordStore); ok && debug == 0 && !v.allowMissing {
+		// Resolve the parent's value as RecordStore.GetValue does
+		src, err := Resolve[database.Value](rs.Record, v.key)
+		if p, ok := src.(*value[T]); err == nil && ok {
+			// Ask the parent the same question. If the parent's value is
+			// missing, its Get returns a NotFoundError, LoadValue and
+			// RecordStore.GetValue wrap it, and v.Get takes its not-found
+			// branch. Do what that branch does.
+			_, err = p.exists()
+			if err == nil && p.status == valueNotFound {
+				v.status = valueNotFound
+				return false, nil
+			}
+		}
+	}
+
+	_, err := v.Get()
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, errors.NotFound):
+		return false, nil
+	default:
+		return false, err
 	}
 }
 

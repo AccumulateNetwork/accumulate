@@ -29,6 +29,14 @@ type bundle struct {
 	// messages is the bundle of messages.
 	messages []messaging.Message
 
+	// sigIndex indexes the messages with a signature by hash. It is built on
+	// first use.
+	sigIndex *bundleSigIndex
+
+	// txnIndex indexes the messages with a transaction by hash. It is built
+	// on first use.
+	txnIndex *bundleTxnIndex
+
 	// additional is an additional bundle of messages that should be processed
 	// after this one.
 	additional []messaging.Message

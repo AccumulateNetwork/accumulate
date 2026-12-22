@@ -67,6 +67,7 @@ type simFactory struct {
 	services         *services.Network
 	dispatcherFunc   func() execute.Dispatcher
 	networkFactories []*networkFactory
+	equivHeld        *equivHeld
 }
 
 type networkFactory struct {
@@ -109,6 +110,7 @@ func (f *simFactory) Build() *Simulator {
 	s.hub = f.getHub()
 	s.services = f.getServices()
 	s.tasks = f.getTaskQueue()
+	s.equivHeld = f.getEquivHeld()
 
 	// Setup the faucet
 	handler, _ := message.NewHandler(message.Faucet{Faucet: (*simFaucet)(s)})
@@ -324,6 +326,8 @@ func (f *simFactory) getDispatcherFunc() func() execute.Dispatcher {
 	router := f.getRouter()
 	hub := f.getHub()
 	interceptor := f.interceptDispatchedMessages
+	network := f.network
+	held := f.getEquivHeld()
 
 	f.dispatcherFunc = func() execute.Dispatcher {
 		d := consensus.NewDispatcher(router)
@@ -333,15 +337,26 @@ func (f *simFactory) getDispatcherFunc() func() execute.Dispatcher {
 			Dispatcher: d,
 			close:      func() { hub.Unregister(d) },
 		}
+		if held != nil {
+			held.add(d)
+			e.close = func() { d.CloseWhenDrained(func() { hub.Unregister(d) }) }
+			if interceptor != nil {
+				d.SetReleaseFilter(func(env *messaging.Envelope) bool {
+					keep, err := interceptor(context.Background(), env)
+					return keep && err == nil
+				})
+			}
+			return equivWrapDispatcher(network, e)
+		}
 
 		if interceptor == nil {
-			return e
+			return equivWrapDispatcher(network, e)
 		}
 
-		return &interceptDispatcher{
+		return equivWrapDispatcher(network, &interceptDispatcher{
 			Dispatcher:  e,
 			interceptor: interceptor,
-		}
+		})
 	}
 	return f.dispatcherFunc
 }

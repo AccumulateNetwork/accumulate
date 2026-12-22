@@ -8,6 +8,7 @@ package values
 
 import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 )
 
 // Value records a value.
@@ -42,6 +43,29 @@ type Counted[T any] interface {
 	GetAll() ([]T, error)
 	Last() (int, T, error)
 	Overwrite([]T) error
+}
+
+// Exists reports whether v.Get would return a value rather than a not-found
+// error, and leaves v in the state v.Get would leave it in. For a value of a
+// nested batch whose parent batches lack it, it does not build the not-found
+// error. Any error it returns is the one v.Get returned and is never a
+// not-found error. A value that allows missing (Get returns an empty value
+// instead of not-found) always exists, so Exists is not a presence check for
+// such values.
+func Exists[T any](v Value[T]) (bool, error) {
+	if u, ok := v.(*value[T]); ok {
+		return u.exists()
+	}
+
+	_, err := v.Get()
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, errors.NotFound):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // NewValue returns a new value using the given encodable value.
