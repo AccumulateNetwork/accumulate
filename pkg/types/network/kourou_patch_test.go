@@ -48,3 +48,15 @@ func TestKourouPatchEncoding(t *testing.T) {
 	require.NoError(t, after.UnmarshalBinary(b3))
 	require.Equal(t, uint64(network.KourouPatch1), after.KourouPatch)
 }
+
+func TestCheckKourouPatchKept(t *testing.T) {
+	g := func(patch uint64) *protocol.NetworkGlobals { return &protocol.NetworkGlobals{KourouPatch: patch} }
+	require.NoError(t, network.CheckKourouPatchKept(g(0), g(0)), "off stays off")
+	require.NoError(t, network.CheckKourouPatchKept(g(0), g(1)), "turning it on")
+	require.NoError(t, network.CheckKourouPatchKept(g(1), g(1)), "kept")
+	require.NoError(t, network.CheckKourouPatchKept(g(1), g(2)), "raised")
+	require.NoError(t, network.CheckKourouPatchKept(nil, g(0)), "no previous globals")
+	require.Error(t, network.CheckKourouPatchKept(g(2), g(1)), "lowered")
+	require.Error(t, network.CheckKourouPatchKept(g(1), g(0)), "left out")
+	require.Error(t, network.CheckKourouPatchKept(g(1), nil), "no new globals")
+}
