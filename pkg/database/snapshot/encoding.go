@@ -9,6 +9,7 @@ package snapshot
 import (
 	"encoding/binary"
 	"io"
+	"math"
 
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/encoding"
@@ -117,9 +118,9 @@ func readRecord(rd io.Reader) ([]byte, int64, error) {
 	}
 	l := binary.BigEndian.Uint64(v[:])
 
-	// Read the data
-	b := make([]byte, l)
-	m, err := io.ReadFull(rd, b)
+	// Read the data. The length is declared by the snapshot, which may have
+	// come from a peer, so do not allocate it before the data arrives.
+	b, m, err := encoding.ReadFull(rd, l)
 	n += m
 	if err != nil {
 		return nil, int64(n), err
@@ -138,16 +139,32 @@ func readRecordAt(rd io.ReaderAt, off int64) ([]byte, int64, error) {
 	}
 	l := binary.BigEndian.Uint64(v[:])
 
-	// Read the data
-	b := make([]byte, l)
-	m, err := readFullAt(rd, off+int64(len(v)), b)
-	n += m
-	if err != nil {
-		return nil, int64(n), err
+	// Read the data. The length is declared by the snapshot, which may have
+	// come from a peer, so read a large record in pieces and let the buffer
+	// grow with the data actually read.
+	if l > math.MaxInt64-uint64(off)-uint64(len(v)) {
+		return nil, int64(n), errors.EncodingError.WithFormat("record length too big: %d", l)
+	}
+	b := make([]byte, 0, min(l, maxRecordChunk))
+	pos := off + int64(len(v))
+	for remaining := l; remaining > 0; {
+		c := min(remaining, maxRecordChunk)
+		start := len(b)
+		b = append(b, make([]byte, c)...)
+		m, err := readFullAt(rd, pos, b[start:])
+		n += m
+		if err != nil {
+			return nil, int64(n), err
+		}
+		pos += int64(c)
+		remaining -= c
 	}
 
 	return b, int64(n), nil
 }
+
+// maxRecordChunk is the most readRecordAt allocates before reading.
+const maxRecordChunk = 1 << 16
 
 func readFullAt(rd io.ReaderAt, off int64, b []byte) (int, error) {
 	var m int

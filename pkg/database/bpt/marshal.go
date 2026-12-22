@@ -13,6 +13,7 @@ import (
 	"io"
 
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/encoding"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/record"
 )
 
@@ -123,9 +124,9 @@ func (v *leaf) readFrom(rd *bytes.Buffer, o marshalOpts) error {
 			return err
 		}
 
-		// Read the key
-		b := make([]byte, l)
-		_, err = io.ReadFull(rd, b)
+		// Read the key, without allocating a declared length the input
+		// does not hold
+		b, _, err := encoding.ReadFull(rd, l)
 		if err != nil {
 			return err
 		}
@@ -155,9 +156,9 @@ func (v *leaf) readFrom(rd *bytes.Buffer, o marshalOpts) error {
 			return err
 		}
 
-		// Read the value
-		v.Value = make([]byte, l)
-		_, err = io.ReadFull(rd, v.Value)
+		// Read the value, without allocating a declared length the input
+		// does not hold
+		v.Value, _, err = encoding.ReadFull(rd, l)
 		if err != nil {
 			return err
 		}

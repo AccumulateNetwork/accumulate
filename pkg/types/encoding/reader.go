@@ -92,13 +92,39 @@ func (r *Reader) readRaw(field uint, n uint64) ([]byte, bool) {
 		return nil, true
 	}
 
-	if rl, ok := r.r.(interface{ Len() int }); ok && uint64(rl.Len()) < n {
-		r.didRead(field, io.EOF, "failed to read field")
-	}
-
 	if !r.IgnoreSizeLimit && n >= MaxValueSize {
+		if rl, ok := r.r.(interface{ Len() int }); ok && uint64(rl.Len()) < n {
+			r.didRead(field, io.EOF, "failed to read field")
+		}
 		r.didRead(field, fmt.Errorf("too big: %d > %d", n, MaxValueSize), "failed to read field")
 		return nil, false
+	}
+
+	// No input can hold this much. (Previously this panicked in make.)
+	if n > math.MaxInt64 {
+		r.didRead(field, fmt.Errorf("too big: %d", n), "failed to read field")
+		return nil, false
+	}
+
+	// If the reader knows how much remains and the declared length exceeds
+	// it, the read must fail. Do not allocate the declared length. Consume
+	// what remains, exactly as the short io.ReadFull below would, so callers
+	// that keep reading the underlying stream after a failure see the same
+	// input position.
+	rl, hasLen := r.r.(interface{ Len() int })
+	if hasLen && uint64(rl.Len()) < n {
+		r.didRead(field, io.EOF, "failed to read field")
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.r, int64(n)))
+		return nil, false
+	}
+
+	// If the reader cannot say how much remains, do not allocate a large
+	// declared length up front; let the buffer grow with the data actually
+	// read.
+	if !hasLen && n > maxUncheckedAlloc {
+		v, _, err := ReadFull(r.r, n)
+		r.didRead(field, err, "failed to read field")
+		return v, err == nil
 	}
 
 	v := make([]byte, n)

@@ -22,8 +22,9 @@ func read[T any](rd *bufio.Reader, unmarshal func([]byte) (T, error)) (T, error)
 		return z, err
 	}
 
-	b := make([]byte, l)
-	_, err = io.ReadFull(rd, b)
+	// The length is declared by the peer. Read with a buffer that grows as
+	// bytes arrive, so memory is bounded by what the peer actually sends.
+	b, _, err := encoding.ReadFull(rd, l)
 	if err != nil {
 		return z, err
 	}
