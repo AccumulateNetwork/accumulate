@@ -53,6 +53,7 @@ func newChain2(parent record.Record, _ log.Logger, _ record.Store, key *record.K
 	case "RootChain",
 		"BptChain",
 		"OutcomeChain",
+		"BlockHashChain",
 		"AnchorChain":
 		typ = merkle.ChainTypeAnchor
 	case "MajorBlockChain":
@@ -261,6 +262,8 @@ func (a *Account) chainByName(name string) *Chain2 {
 		return a.BptChain()
 	case "outcome":
 		return a.OutcomeChain()
+	case "block-hash":
+		return a.BlockHashChain()
 	case "anchor-sequence":
 		return a.AnchorSequenceChain()
 	case "major-block":

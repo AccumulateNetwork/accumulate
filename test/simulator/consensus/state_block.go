@@ -7,6 +7,7 @@
 package consensus
 
 import (
+	"crypto/sha256"
 	"log/slog"
 	"time"
 
@@ -186,6 +187,16 @@ func (n *Node) finalizeBlock(p *BlockProposal) (blockState, []Message, error) {
 		Time:     n.lastBlockTime,
 		IsLeader: p.Leader == n.self.PubKeyHash,
 	}
+
+	// The simulator has no block hash; the hash of the proposal is the same
+	// for every node of the partition. An encoding failure is an error, not a
+	// block without a hash, which the executor refuses once KourouPatch1 is on.
+	b, err := p.MarshalBinary()
+	if err != nil {
+		return nil, nil, errors.EncodingError.WithFormat("encode block proposal: %w", err)
+	}
+	h := sha256.Sum256(b)
+	params.Hash = h[:]
 
 	// Apply the block hook
 	envelopes := copyEnv(p.Envelopes)
