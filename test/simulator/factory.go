@@ -47,6 +47,7 @@ type simFactory struct {
 	snapshot      SnapshotFunc
 	recordings    RecordingFunc
 	abci          abciFunc
+	observeExec   func(partition string, exec execute.Executor)
 	initialSupply *big.Int
 
 	dropDispatchedMessages      bool
@@ -626,6 +627,10 @@ func (f *nodeFactory) makeCoreApp() *consensus.Node {
 	exec, err := execute.NewExecutor(execOpts)
 	if err != nil {
 		panic(err)
+	}
+
+	if f.observeExec != nil {
+		f.observeExec(f.networkFactory.id, exec)
 	}
 
 	// Create the app interface

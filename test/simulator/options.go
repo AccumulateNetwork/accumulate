@@ -18,6 +18,7 @@ import (
 
 	"github.com/cometbft/cometbft/libs/log"
 	"gitlab.com/accumulatenetwork/accumulate/exp/ioutil"
+	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database/record"
 	"gitlab.com/accumulatenetwork/accumulate/internal/node/config"
@@ -432,6 +433,16 @@ func InitialAcmeSupply(v *big.Int) Option {
 func UseABCI() Option {
 	return optionFunc(func(opts *simFactory) error {
 		opts.abci = withABCI
+		return nil
+	})
+}
+
+// ObserveExecutors calls fn with the executor of each core (non-summary) node
+// as it is created. It lets tests call the executor directly, for example to
+// check a recheck.
+func ObserveExecutors(fn func(partition string, exec execute.Executor)) Option {
+	return optionFunc(func(opts *simFactory) error {
+		opts.observeExec = fn
 		return nil
 	})
 }
