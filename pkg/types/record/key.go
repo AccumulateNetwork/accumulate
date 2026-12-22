@@ -106,24 +106,42 @@ func (k *Key) AppendKey(l *Key) *Key {
 	return k.Append(l.values...)
 }
 
-// Hash converts the record key to a storage key.
+// Hash converts the record key to a storage key. Hash panics if the key has a
+// part with no key hash encoding, such as a transaction ID or a time; use
+// [Key.TryHash] for keys that come from outside the node.
 func (k *Key) Hash() KeyHash {
+	kh, err := k.TryHash()
+	if err != nil {
+		panic(err)
+	}
+	return kh
+}
+
+// TryHash converts the record key to a storage key. TryHash returns the same
+// hash as [Key.Hash] wherever Hash succeeds, and returns an error instead of
+// panicking if the key has a part with no key hash encoding (see
+// [KeyHash.TryAppend]).
+func (k *Key) TryHash() (KeyHash, error) {
 	if k.Len() == 0 {
-		return KeyHash{}
+		return KeyHash{}, nil
 	}
 	if k.hash != nil {
-		return *k.hash
+		return *k.hash, nil
 	}
 
 	// If the first value is a KeyHash, append to that
 	var kh KeyHash
+	var err error
 	if h, ok := k.values[0].(KeyHash); ok {
-		kh = h.Append(k.values[1:]...)
+		kh, err = h.TryAppend(k.values[1:]...)
 	} else {
-		kh = (KeyHash{}).Append(k.values...)
+		kh, err = (KeyHash{}).TryAppend(k.values...)
+	}
+	if err != nil {
+		return KeyHash{}, errors.EncodingError.WithFormat("hash key %v: %w", k, err)
 	}
 	k.hash = &kh
-	return kh
+	return kh, nil
 }
 
 // String returns a human-readable string for the key.

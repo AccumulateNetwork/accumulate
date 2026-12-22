@@ -168,6 +168,14 @@ func callForEach(rd *bufio.Reader, wr io.Writer, d forEachCall, fn func(*record.
 }
 
 func executeCall(store keyvalue.Store, rd *bufio.Reader, wr io.Writer, c call, other func(call) response) response {
+	// The key comes from the remote side. Refuse one that cannot be hashed
+	// instead of letting the store panic on it.
+	if c, ok := c.(interface{ unwrap() *record.Key }); ok {
+		if _, err := c.unwrap().TryHash(); err != nil {
+			return errResp(err)
+		}
+	}
+
 	switch c := c.(type) {
 	case *getCall:
 		v, err := store.Get(c.unwrap())
