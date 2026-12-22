@@ -43,7 +43,7 @@ func TestExecuteTransactions_RefusesMalformedMessages(t *testing.T) {
 
 			executed := false
 			require.NotPanics(t, func() {
-				_, _, _, err = executeTransactions(log.NewNopLogger(), func(*messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+				_, _, _, err = executeTransactions(log.NewNopLogger(), (*messaging.Envelope).Normalize, func(*messaging.Envelope) ([]*protocol.TransactionStatus, error) {
 					executed = true
 					return nil, nil
 				}, raw)
@@ -52,4 +52,23 @@ func TestExecuteTransactions_RefusesMalformedMessages(t *testing.T) {
 			require.False(t, executed, "the executor was reached")
 		})
 	}
+}
+
+// Delivery normalizes as the block does: a block of the v1 executor executes
+// an envelope v1 executed, which validation refuses (#4667).
+func TestExecuteTransactions_NormalizesAsTheBlock(t *testing.T) {
+	raw, err := (&messaging.Envelope{Signatures: []protocol.Signature{
+		&protocol.ED25519Signature{TransactionHash: [32]byte{1}},
+	}}).MarshalBinary()
+	require.NoError(t, err)
+
+	execute := func(*messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+		return []*protocol.TransactionStatus{{}}, nil
+	}
+
+	_, _, _, err = executeTransactions(log.NewNopLogger(), (*messaging.Envelope).Normalize, execute, raw)
+	require.Error(t, err)
+
+	_, _, _, err = executeTransactions(log.NewNopLogger(), (*messaging.Envelope).NormalizeV1, execute, raw)
+	require.NoError(t, err)
 }

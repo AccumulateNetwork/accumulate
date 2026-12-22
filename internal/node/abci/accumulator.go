@@ -539,7 +539,7 @@ func (app *Accumulator) CheckTx(_ context.Context, req *abci.RequestCheckTx) (rc
 		return nil, errors.NotReady.With("not ready")
 	}
 
-	messages, results, respData, err := executeTransactions(app.logger.With("operation", "CheckTx"), func(envelope *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
+	messages, results, respData, err := executeTransactions(app.logger.With("operation", "CheckTx"), (*messaging.Envelope).Normalize, func(envelope *messaging.Envelope) ([]*protocol.TransactionStatus, error) {
 		return app.Executor.Validate(envelope, req.Type == abci.CheckTxType_Recheck)
 	}, req.Tx)
 	if err != nil {
@@ -627,7 +627,13 @@ func (app *Accumulator) deliverTx(tx []byte) (rdt abci.ExecTxResult) {
 	_, span := app.Tracer.Start(app.block.Params().Context, "DeliverTx")
 	defer span.End()
 
-	envelopes, _, respData, err := executeTransactions(app.logger.With("operation", "DeliverTx"), app.block.Process, tx)
+	// A block of the v1 executor normalizes as v1 did, so that history
+	// replays the same (#4667)
+	normalize := (*messaging.Envelope).Normalize
+	if n, ok := app.block.(execute.EnvelopeNormalizer); ok {
+		normalize = n.Normalize
+	}
+	envelopes, _, respData, err := executeTransactions(app.logger.With("operation", "DeliverTx"), normalize, app.block.Process, tx)
 	if err != nil {
 		b, _ := errors.UnknownError.Wrap(err).(*errors.Error).MarshalJSON()
 		var res abci.ExecTxResult

@@ -116,6 +116,14 @@ type Block interface {
 	Close() (BlockState, error)
 }
 
+// EnvelopeNormalizer is implemented by a block that does not normalize
+// envelopes with [messaging.Envelope.Normalize]. A block of the v1 executor
+// normalizes as v1 did, so that history replays the same; whatever executes
+// a block's envelopes must normalize them as the block does.
+type EnvelopeNormalizer interface {
+	Normalize(*messaging.Envelope) ([]messaging.Message, error)
+}
+
 // BlockState is the state of a completed block.
 type BlockState interface {
 	// Params returns the parameters the block was created with.
