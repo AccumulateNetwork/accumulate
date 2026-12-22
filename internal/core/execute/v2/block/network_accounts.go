@@ -9,15 +9,29 @@ package block
 import (
 	"strings"
 
+	"gitlab.com/accumulatenetwork/accumulate/internal/core"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute/v2/chain"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/protocol"
 )
 
+// mayChangePending returns true if processNetworkAccountUpdates may write the
+// transaction to the pending globals.
+func (x *Executor) mayChangePending(txn *protocol.Transaction) bool {
+	switch txn.Body.(type) {
+	case *protocol.ActivateProtocolVersion:
+		return true
+	case *protocol.WriteData:
+		return x.Describe.NodeUrl().PrefixOf(txn.Header.Principal)
+	}
+	return false
+}
+
 // processNetworkAccountUpdates processes updates to network data accounts,
-// updating the in-memory globals variable and pushing updates when necessary.
-func (x *Executor) processNetworkAccountUpdates(st *chain.StateManager, delivery *chain.Delivery, principal protocol.Account) error {
+// updating pending, the in-memory globals the next block takes, and pushing
+// updates when necessary.
+func (x *Executor) processNetworkAccountUpdates(st *chain.StateManager, delivery *chain.Delivery, principal protocol.Account, pending *core.GlobalValues) error {
 	r := x.BlockTimers.Start(BlockTimerTypeNetworkAccountUpdates)
 	defer x.BlockTimers.Stop(r)
 
@@ -50,7 +64,7 @@ func (x *Executor) processNetworkAccountUpdates(st *chain.StateManager, delivery
 	switch body := delivery.Transaction.Body.(type) {
 	case *protocol.ActivateProtocolVersion:
 		// Add the version change to the pending globals
-		x.globals.Pending.ExecutorVersion = body.Version
+		pending.ExecutorVersion = body.Version
 
 	case *protocol.UpdateKeyPage:
 		switch targetName {
@@ -94,19 +108,30 @@ func (x *Executor) processNetworkAccountUpdates(st *chain.StateManager, delivery
 		switch targetName {
 		case protocol.Oracle:
 			// Validate entry and update variable
-			err = x.globals.Pending.ParseOracle(body.Entry)
+			err = pending.ParseOracle(body.Entry)
 
 		case protocol.Globals:
 			// Validate entry and update variable
-			err = x.globals.Pending.ParseGlobals(body.Entry)
+			prev := pending.Globals
+			err = pending.ParseGlobals(body.Entry)
+
+			// Once KourouPatch1 is on, refuse globals that lower the level, so
+			// a write that leaves the field out cannot turn the patch off. The
+			// directory refuses such a write, so it never reaches a BVN. While
+			// the patch is off this check is skipped and history replays as
+			// it did. The update is staged, so the refusal leaves pending as
+			// it was.
+			if err == nil && x.globals.Active.KourouPatchEnabled(network.KourouPatch1) {
+				err = network.CheckKourouPatchKept(prev, pending.Globals)
+			}
 
 		case protocol.Network:
 			// Validate entry and update variable
-			err = x.globals.Pending.ParseNetwork(body.Entry)
+			err = pending.ParseNetwork(body.Entry)
 
 		case protocol.Routing:
 			// Validate entry and update variable
-			err = x.globals.Pending.ParseRouting(body.Entry)
+			err = pending.ParseRouting(body.Entry)
 
 		case protocol.Votes,
 			protocol.Evidence:

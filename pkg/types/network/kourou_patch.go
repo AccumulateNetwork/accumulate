@@ -6,7 +6,10 @@
 
 package network
 
-import "gitlab.com/accumulatenetwork/accumulate/protocol"
+import (
+	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/protocol"
+)
 
 // KourouPatch1 turns on the executor changes made after v2-kourou was
 // activated: network updates only from the directory, refused network account
@@ -28,4 +31,22 @@ func (g *GlobalValues) KourouPatchEnabled(level uint64) bool {
 		return false
 	}
 	return g.Globals != nil && g.Globals.KourouPatch >= level
+}
+
+// CheckKourouPatchKept refuses new globals that would lower the KourouPatch
+// level of the previous globals. Every globals write replaces the whole value,
+// and the level is encoded only when it is not zero, so a write made by tooling
+// that predates the field would otherwise turn every level off again.
+func CheckKourouPatchKept(prev, next *protocol.NetworkGlobals) error {
+	var was, now uint64
+	if prev != nil {
+		was = prev.KourouPatch
+	}
+	if next != nil {
+		now = next.KourouPatch
+	}
+	if now < was {
+		return errors.BadRequest.WithFormat("globals cannot lower the KourouPatch level: %d < %d", now, was)
+	}
+	return nil
 }
