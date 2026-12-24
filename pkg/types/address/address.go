@@ -9,6 +9,7 @@ package address
 import (
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 
 	"github.com/btcsuite/btcd/btcec"
 	"github.com/btcsuite/btcd/chaincfg"
@@ -107,6 +108,18 @@ type PrivateKey struct {
 }
 
 func (p *PrivateKey) GetPrivateKey() ([]byte, bool) { return p.Key, true }
+
+var _ slog.LogValuer = (*PrivateKey)(nil)
+
+// LogValue implements [slog.LogValuer]. String returns the secret key (that is
+// what the address of a private key is), so a private key passed to a
+// structured logger is logged as its public key hash address instead.
+func (p *PrivateKey) LogValue() slog.Value {
+	if p == nil {
+		return slog.StringValue("<nil>")
+	}
+	return slog.StringValue(p.PublicKey.String())
+}
 
 func (p *PrivateKey) String() string {
 	switch p.Type {

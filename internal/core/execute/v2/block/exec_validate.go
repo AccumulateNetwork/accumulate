@@ -18,7 +18,18 @@ import (
 
 // Validate converts the message to a delivery and validates it. Validate
 // returns an error if the message is not a [message.LegacyMessage].
-func (x *Executor) Validate(envelope *messaging.Envelope, _ bool) ([]*protocol.TransactionStatus, error) {
+//
+// If recheck is true the envelope has already passed a full Validate, and the
+// mempool replays the stored bytes unchanged, so cryptographic verification of
+// user signatures is skipped. All state-dependent checks still run.
+//
+// Contract: recheck=true asserts that these exact envelope bytes already passed
+// Validate on this node with recheck=false. The only caller that may pass true
+// is CheckTx with type Recheck, where Tendermint replays mempool entries that
+// were admitted by a New check. Passing true for anything else, such as a new
+// envelope, would admit unverified signatures. Process never skips
+// verification, so execution is not affected by this flag.
+func (x *Executor) Validate(envelope *messaging.Envelope, recheck bool) ([]*protocol.TransactionStatus, error) {
 	batch := x.db.Begin(false)
 	defer batch.Discard()
 
@@ -38,6 +49,7 @@ func (x *Executor) Validate(envelope *messaging.Envelope, _ bool) ([]*protocol.T
 	d.Block = new(Block)
 	d.Block.Executor = x
 	d.messages = messages
+	d.recheck = recheck
 	d.state = orderedMap[[32]byte, *chain.ProcessTransactionState]{cmp: func(u, v [32]byte) int { return bytes.Compare(u[:], v[:]) }}
 
 	// Process each message

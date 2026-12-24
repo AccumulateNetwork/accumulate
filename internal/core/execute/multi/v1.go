@@ -163,7 +163,7 @@ func (b *BlockV1) Process(envelope *messaging.Envelope) ([]*protocol.Transaction
 	// preserve the same behavior
 	envelope.Messages = nil
 
-	messages, err := envelope.Normalize()
+	messages, err := b.Normalize(envelope)
 	if err != nil {
 		return nil, errors.UnknownError.Wrap(err)
 	}
@@ -194,6 +194,13 @@ func (b *BlockV1) Process(envelope *messaging.Envelope) ([]*protocol.Transaction
 	}
 
 	return st, nil
+}
+
+// Normalize normalizes an envelope as the v1 executor did when it executed
+// blocks; see [messaging.Envelope.NormalizeV1]. Validating a submission still
+// uses [messaging.Envelope.Normalize].
+func (b *BlockV1) Normalize(envelope *messaging.Envelope) ([]messaging.Message, error) {
+	return envelope.NormalizeV1()
 }
 
 // Close ends the block and returns the block state.

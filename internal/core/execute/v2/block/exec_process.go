@@ -26,8 +26,20 @@ type bundle struct {
 	// pass indicates that the bundle's Nth pass is currently being processed.
 	pass int
 
+	// recheck indicates the bundle is being re-validated by CheckTx recheck.
+	// It is only ever set by Validate and is never set when processing.
+	recheck bool
+
 	// messages is the bundle of messages.
 	messages []messaging.Message
+
+	// sigIndex indexes the messages with a signature by hash. It is built on
+	// first use.
+	sigIndex *bundleSigIndex
+
+	// txnIndex indexes the messages with a transaction by hash. It is built
+	// on first use.
+	txnIndex *bundleTxnIndex
 
 	// additional is an additional bundle of messages that should be processed
 	// after this one.

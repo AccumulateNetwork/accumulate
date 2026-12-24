@@ -81,8 +81,63 @@ type userSigContext struct {
 
 // Validate validates a signature.
 func (x UserSignature) Validate(batch *database.Batch, ctx *SignatureContext) (*protocol.TransactionStatus, error) {
-	err := x.check(batch, &userSigContext{SignatureContext: ctx})
+	ctx2 := &userSigContext{SignatureContext: ctx}
+	err := x.check(batch, ctx2)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
+	// Admission policy: the signer must hold the full fee. This is not part of
+	// check, which Process also runs, so execution and every persisted status
+	// are unchanged. Validate only runs from CheckTx, which is per-node policy,
+	// so no executor version is needed.
+	err = x.verifyCanPayFull(batch, ctx2)
 	return nil, errors.UnknownError.Wrap(err)
+}
+
+// verifyCanPayFull verifies, at validation only, that the signer holds the
+// full fee that execution will debit. check only requires the 0.01 minimum,
+// and a signature that fails to pay at execution is discarded without any
+// charge, so admitting it costs the signer nothing. check must have succeeded,
+// so ctx.fee is set.
+func (x UserSignature) verifyCanPayFull(batch *database.Batch, ctx *userSigContext) error {
+	// Operator signers and partition signers pay nothing (the operator early
+	// return in verifyCanPay leaves the fee at zero)
+	fee := ctx.fee.AsUInt64()
+	if fee == 0 {
+		return nil
+	}
+
+	isLocal := ctx.signer.GetUrl().LocalTo(ctx.transaction.Header.Principal)
+	isDirect := ctx.signature.Type() != protocol.SignatureTypeDelegated
+	if isLocal && isDirect {
+		switch body := ctx.transaction.Body.(type) {
+		case *protocol.AddCredits:
+			// Exempt: buying credits is how an identity bootstraps, and check
+			// already covers the pre-Kourou surcharge
+			return nil
+
+		case *protocol.BurnCredits:
+			// Execution debits the fee from the signer, then the burn amount
+			// from the principal, so a signer that is the principal needs both.
+			// Otherwise check has already verified the principal.
+			if ctx.signer.GetUrl().Equal(ctx.transaction.Header.Principal) {
+				amount := body.Amount + fee
+				if amount < body.Amount {
+					return errors.BadRequest.With("burn amount plus fee overflows")
+				}
+				return x.verifyCreditBalance(batch, ctx, amount)
+			}
+		}
+	}
+
+	if !ctx.signer.CanDebitCredits(fee) {
+		return errors.InsufficientCredits.WithFormat(
+			"insufficient credits: have %s, want %s",
+			protocol.FormatAmount(ctx.signer.GetCreditBalance(), protocol.CreditPrecisionPower),
+			protocol.FormatAmount(fee, protocol.CreditPrecisionPower))
+	}
+	return nil
 }
 
 // check validates the signature and collects all the pieces needed for
@@ -114,8 +169,9 @@ func (x UserSignature) check(batch *database.Batch, ctx *userSigContext) error {
 		verifySignature = protocol.VerifyUserSignatureV1
 	}
 
-	// Verify the signature signs the transaction
-	if !verifySignature(sig, ctx.transaction) {
+	// Verify the signature signs the transaction. On CheckTx recheck the same
+	// envelope bytes were already verified, so skip the cryptography.
+	if !ctx.recheck && !verifySignature(sig, ctx.transaction) {
 		return errors.Unauthenticated.WithFormat("invalid signature")
 	}
 

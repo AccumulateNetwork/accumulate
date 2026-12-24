@@ -17,6 +17,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/bpt"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/database/snapshot"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/encoding"
 )
 
 const Version1 = 1
@@ -350,8 +351,10 @@ func (h *Header) ReadFrom(rd io.Reader) (int64, error) {
 	}
 
 	l := binary.BigEndian.Uint64(v[:])
-	b := make([]byte, l)
-	m, err := io.ReadFull(rd, b)
+
+	// The length is declared by the snapshot, which may have come from a
+	// peer, so do not allocate it before the data arrives.
+	b, m, err := encoding.ReadFull(rd, l)
 	if err != nil {
 		return int64(n + m), errors.EncodingError.WithFormat("read data: %w", err)
 	}

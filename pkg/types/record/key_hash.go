@@ -47,7 +47,24 @@ func (k KeyHash) MarshalJSON() ([]byte, error) {
 	return json.Marshal(k.String())
 }
 
+// Append extends the key hash with the given key parts. Append panics if a
+// part has a type that has no key hash encoding, such as a transaction ID or a
+// time; use [KeyHash.TryAppend] for keys that come from outside the node.
 func (k KeyHash) Append(key ...interface{}) KeyHash {
+	h, err := k.TryAppend(key...)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+// TryAppend extends the key hash with the given key parts. TryAppend returns
+// the same hash as [KeyHash.Append] wherever Append succeeds, and returns an
+// error instead of panicking for a part whose type has no key hash encoding.
+// Transaction IDs and times can be record key parts, but no database record
+// is keyed by one, so there is no established hash for them and none is
+// invented here.
+func (k KeyHash) TryAppend(key ...interface{}) (KeyHash, error) {
 	// If k is the zero value, don't stringify it
 	var s string
 	if debugKeys && k != (KeyHash{}) {
@@ -55,7 +72,10 @@ func (k KeyHash) Append(key ...interface{}) KeyHash {
 	}
 
 	for _, key := range key {
-		bytes, printv := convert(key)
+		bytes, printv, err := convert(key)
+		if err != nil {
+			return KeyHash{}, err
+		}
 		b := make([]byte, KeyHashLength+len(bytes))
 		copy(b, k[:])
 		copy(b[KeyHashLength:], bytes)
@@ -71,7 +91,7 @@ func (k KeyHash) Append(key ...interface{}) KeyHash {
 	}
 
 	if !debugKeys {
-		return k
+		return k, nil
 	}
 
 	// If k was originally the zero value, remove the leading dot
@@ -86,58 +106,61 @@ func (k KeyHash) Append(key ...interface{}) KeyHash {
 	if debugPrintKeys {
 		fmt.Printf("Key %s => %X\n", s, k[:]) //nolint:noprint
 	}
-	return k
+	return k, nil
 }
 
-func convert(key interface{}) (bytes []byte, printVal bool) {
-	bytes = keyBytes(key)
+func convert(key interface{}) (bytes []byte, printVal bool, err error) {
+	bytes, err = tryKeyBytes(key)
+	if err != nil {
+		return nil, false, err
+	}
 
 	switch key.(type) {
 	case nil, []byte, [32]byte, *[32]byte, interface{ Bytes() []byte }:
-		return bytes, false
+		return bytes, false, nil
 	default:
-		return bytes, true
+		return bytes, true, nil
 	}
 }
 
-func keyBytes(v interface{}) []byte {
+func tryKeyBytes(v interface{}) ([]byte, error) {
 	switch v := v.(type) {
 	case nil:
-		return []byte{}
+		return []byte{}, nil
 	case []byte:
-		return v
+		return v, nil
 	case [32]byte:
-		return v[:]
+		return v[:], nil
 	case *[32]byte:
-		return v[:]
+		return v[:], nil
 	case string:
-		return []byte(v)
+		return []byte(v), nil
 	case interface{ Bytes() []byte }:
-		return v.Bytes()
+		return v.Bytes(), nil
 	case interface{ AccountID() []byte }:
-		return v.AccountID()
+		return v.AccountID(), nil
 	case uint:
-		return encodeUint(uint64(v))
+		return encodeUint(uint64(v)), nil
 	case uint8:
-		return encodeUint(uint64(v))
+		return encodeUint(uint64(v)), nil
 	case uint16:
-		return encodeUint(uint64(v))
+		return encodeUint(uint64(v)), nil
 	case uint32:
-		return encodeUint(uint64(v))
+		return encodeUint(uint64(v)), nil
 	case uint64:
-		return encodeUint(v)
+		return encodeUint(v), nil
 	case int:
-		return encodeInt(int64(v))
+		return encodeInt(int64(v)), nil
 	case int8:
-		return encodeInt(int64(v))
+		return encodeInt(int64(v)), nil
 	case int16:
-		return encodeInt(int64(v))
+		return encodeInt(int64(v)), nil
 	case int32:
-		return encodeInt(int64(v))
+		return encodeInt(int64(v)), nil
 	case int64:
-		return encodeInt(v)
+		return encodeInt(v), nil
 	default:
-		panic(fmt.Errorf("cannot use %T as a v", v))
+		return nil, fmt.Errorf("cannot use %T as a v", v)
 	}
 }
 

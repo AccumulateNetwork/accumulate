@@ -216,6 +216,9 @@ func (SyntheticMessage) check(batch *database.Batch, ctx *MessageContext) (*mess
 	}
 
 	// Verify the signer is a validator of this partition
+	if seq.Source == nil {
+		return nil, errors.BadRequest.With("sequence is missing source")
+	}
 	partition, ok := protocol.ParsePartitionUrl(seq.Source)
 	if !ok {
 		return nil, errors.BadRequest.WithFormat("signature source is not a partition")

@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.4.6.13
+
+More malformed input is refused instead of crashing the node, and admission
+is tightened. It touches only validation, decoding, the mempool and logging:
+no executor version change, no encoding change. Upgrade validators before
+followers: a 1.4.6.13 node refuses some messages that 1.4.6.12 accepts, so a
+1.4.6.13 follower must not follow a 1.4.6.12 validator. Replaying mainnet
+history gives the same results.
+
+- A panic in CheckTx refuses the message instead of stopping the node (#4671)
+- Decoders no longer allocate from a length they have not read: record keys,
+  message and key-value streams, snapshots and the BPT (#4637)
+- Nested messages are checked at every depth; a delegated signature with no
+  delegator, or a credit payment with no transaction ID, is refused (#4667)
+- A remote signature with no inner signature is refused even when the
+  message names its transaction (#4660)
+- CheckTx recheck skips signature verification (#4668), admission requires
+  the full signature fee (#4669), and bundle messages are indexed by hash
+  (#4670)
+- Private keys are no longer written to the log (#4494)
+
+## 1.4.6.12
+
+Malformed messages are refused instead of crashing the node. It touches only
+validation: no executor version change, no encoding change; 1.4.6.11 and this
+release interoperate. Every message it refuses crashed every node on every
+path before, so no executed block holds one and history replays the same.
+Deployed to mainnet and Kermit before publication.
+
+- A block anchor without a signature is refused, with or without a
+  collection proof (found in !1325)
+  - It passed CheckTx and then stopped every node executing the block.
+- A signature request with no cause no longer stops the node at commit. (A
+  credit payment with no cause was already refused.)
+- A message whose ID names no account (a nil signer, source network,
+  destination or authority) is refused instead of crashing the node when its
+  result is encoded.
+- A delegated or remote signature with no inner signature, or an authority
+  signature with no transaction ID, is refused instead of crashing the node.
+- A synthetic message whose sequence has no source is refused.
+
 ## 1.4.6.11
 
 The pre-reorg history sidecar (#4273, #4567), served through the API. It

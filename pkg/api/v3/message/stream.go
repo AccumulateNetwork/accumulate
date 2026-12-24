@@ -69,8 +69,9 @@ func (s *stream[T]) Read() (T, error) {
 		return z, err
 	}
 
-	b := make([]byte, l)
-	_, err = io.ReadFull(s.rd, b)
+	// The length is declared by the peer. Read with a buffer that grows as
+	// bytes arrive, so memory is bounded by what the peer actually sends.
+	b, _, err := encoding.ReadFull(s.rd, l)
 	if err != nil {
 		return z, err
 	}
