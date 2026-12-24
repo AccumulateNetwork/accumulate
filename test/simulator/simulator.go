@@ -30,6 +30,7 @@ type Simulator struct {
 	router        *Router
 	services      *services.Network
 	tasks         *taskQueue
+	equivHeld     *equivHeld
 	partIDs       []string
 	partitions    map[string]*Partition
 	hub           consensus.Hub
@@ -38,8 +39,7 @@ type Simulator struct {
 func New(opts ...Option) (*Simulator, error) {
 	// Process options
 	o := &simFactory{
-		network:  NewSimpleNetwork("Sim", 3, 3),
-		storeOpt: MemoryDbOpener,
+		network: NewSimpleNetwork("Sim", 3, 3),
 		snapshot: func(string, *accumulated.NetworkInit, log.Logger) (ioutil2.SectionReader, error) {
 			return new(ioutil2.Buffer), nil
 		},
@@ -50,6 +50,7 @@ func New(opts ...Option) (*Simulator, error) {
 		// buffer.
 		initialSupply: big.NewInt(1e6 * protocol.AcmePrecision),
 	}
+	o.storeOpt = defaultDbOpener(func() string { return o.network.Id })
 	for _, opt := range opts {
 		err := opt.apply(o)
 		if err != nil {

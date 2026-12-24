@@ -106,24 +106,42 @@ func (k *Key) AppendKey(l *Key) *Key {
 	return k.Append(l.values...)
 }
 
-// Hash converts the record key to a storage key.
+// Hash converts the record key to a storage key. Hash panics if the key has a
+// part with no key hash encoding, such as a transaction ID or a time; use
+// [Key.TryHash] for keys that come from outside the node.
 func (k *Key) Hash() KeyHash {
+	kh, err := k.TryHash()
+	if err != nil {
+		panic(err)
+	}
+	return kh
+}
+
+// TryHash converts the record key to a storage key. TryHash returns the same
+// hash as [Key.Hash] wherever Hash succeeds, and returns an error instead of
+// panicking if the key has a part with no key hash encoding (see
+// [KeyHash.TryAppend]).
+func (k *Key) TryHash() (KeyHash, error) {
 	if k.Len() == 0 {
-		return KeyHash{}
+		return KeyHash{}, nil
 	}
 	if k.hash != nil {
-		return *k.hash
+		return *k.hash, nil
 	}
 
 	// If the first value is a KeyHash, append to that
 	var kh KeyHash
+	var err error
 	if h, ok := k.values[0].(KeyHash); ok {
-		kh = h.Append(k.values[1:]...)
+		kh, err = h.TryAppend(k.values[1:]...)
 	} else {
-		kh = (KeyHash{}).Append(k.values...)
+		kh, err = (KeyHash{}).TryAppend(k.values...)
+	}
+	if err != nil {
+		return KeyHash{}, errors.EncodingError.WithFormat("hash key %v: %w", k, err)
 	}
 	k.hash = &kh
-	return kh
+	return kh, nil
 }
 
 // String returns a human-readable string for the key.
@@ -295,14 +313,16 @@ func (k *Key) UnmarshalBinaryV2(dec *binary2.Decoder) error {
 		return errors.UnknownError.WithFormat("decode Key: %w", err)
 	}
 
-	// Allocate the values list
-	k.values = make([]any, n)
+	// Do not allocate the values list from the declared count: the count is
+	// untrusted. Grow the list as components are actually read; every
+	// component consumes input, so the input bounds the allocation.
+	k.values = make([]any, 0, initialKeyCap(n))
 
 	// For each field, read the type code then read its value. The encoding
 	// reader expects values to be prefixed with field numbers, and has certain
 	// requirements for those field numbers, so this approach requires a certain
 	// amount of hackiness. This is an abuse but 🤷 it works.
-	for i := range k.values {
+	for i := uint64(0); i < n; i++ {
 		// Read the type code
 		v, err := dec.Field()
 		if err != nil {
@@ -322,7 +342,7 @@ func (k *Key) UnmarshalBinaryV2(dec *binary2.Decoder) error {
 		}
 
 		// Put the value in the key
-		k.values[i] = p.Value()
+		k.values = append(k.values, p.Value())
 	}
 
 	err = dec.EndObject()
@@ -346,15 +366,18 @@ func (k *Key) UnmarshalBinaryFrom(rd io.Reader) error {
 		return errors.UnknownError.WithFormat("decode Key: %w", err)
 	}
 
-	// Allocate a key
-	k.values = make([]any, n)
+	// Do not allocate the key from the declared count: the count is
+	// untrusted. Grow the list as components are actually read; every
+	// component consumes at least its type code from the input, so the input
+	// bounds both the allocation and the number of iterations.
+	k.values = make([]any, 0, initialKeyCap(n))
 
 	// For each field, read the type code then read its value. The encoding
 	// reader expects values to be prefixed with field numbers, and has certain
 	// requirements for those field numbers, so this approach requires a certain
 	// amount of hackiness. This is an abuse but 🤷 it works.
 	r := encoding.NewReader(br)
-	for i := range k.values {
+	for i := uint64(0); i < n; i++ {
 		// Read the type code
 		v, err := binary.ReadUvarint(br)
 		if err != nil {
@@ -368,10 +391,13 @@ func (k *Key) UnmarshalBinaryFrom(rd io.Reader) error {
 		}
 
 		// Read the value using the encoding reader
-		p.ReadBinary(r)
+		err = p.ReadBinary(r)
+		if err != nil {
+			return errors.UnknownError.WithFormat("decode Key: %w", err)
+		}
 
 		// Put the value in the key
-		k.values[i] = p.Value()
+		k.values = append(k.values, p.Value())
 	}
 
 	// Finish up
@@ -380,6 +406,19 @@ func (k *Key) UnmarshalBinaryFrom(rd io.Reader) error {
 		return errors.UnknownError.WithFormat("decode Key: %w", err)
 	}
 	return nil
+}
+
+// maxInitialKeyCap caps the capacity preallocated for a decoded key. Real keys
+// have a handful of components; longer keys grow by appending.
+const maxInitialKeyCap = 16
+
+// initialKeyCap returns the capacity to preallocate for a key that declares n
+// components, without trusting n.
+func initialKeyCap(n uint64) int {
+	if n > maxInitialKeyCap {
+		return maxInitialKeyCap
+	}
+	return int(n)
 }
 
 // MarshalJSON marshals the key to JSON.

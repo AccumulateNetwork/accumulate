@@ -51,7 +51,11 @@ type keyPartWr interface {
 	// number logic. [Key.UnmarshalBinaryFrom] handles reading the type codes,
 	// so here we tell the binary reader we want to read field zero, which
 	// instructs it to skip the field number logic and read the value directly.
-	ReadBinary(*enc.Reader)
+	//
+	// Read failures are recorded by the reader and reported when it is reset.
+	// ReadBinary returns an error only for a value the reader accepted but
+	// that cannot be a key part, such as a missing URL.
+	ReadBinary(*enc.Reader) error
 
 	ReadBinary2(*binary2.Decoder) error
 }
@@ -70,14 +74,14 @@ func (k *urlKeyPart) WriteBinary(w *enc.Writer)   { w.WriteUrl(uint(k.Type()), (
 func (k *txidKeyPart) WriteBinary(w *enc.Writer)  { w.WriteTxid(uint(k.Type()), (*url.TxID)(k)) }
 func (k timeKeyPart) WriteBinary(w *enc.Writer)   { w.WriteTime(uint(k.Type()), time.Time(k)) }
 
-func (k *intKeyPart) ReadBinary(r *enc.Reader)    { rdBinVal((*int64)(k), r.ReadInt) }
-func (k *uintKeyPart) ReadBinary(r *enc.Reader)   { rdBinVal((*uint64)(k), r.ReadUint) }
-func (k *stringKeyPart) ReadBinary(r *enc.Reader) { rdBinVal((*string)(k), r.ReadString) }
-func (k *hashKeyPart) ReadBinary(r *enc.Reader)   { rdBinVal((*[32]byte)(k), r.ReadHash2) }
-func (k *bytesKeyPart) ReadBinary(r *enc.Reader)  { rdBinVal((*[]byte)(k), r.ReadBytes) }
-func (k *urlKeyPart) ReadBinary(r *enc.Reader)    { rdBinPtr((*url.URL)(k), r.ReadUrl) }
-func (k *txidKeyPart) ReadBinary(r *enc.Reader)   { rdBinPtr((*url.TxID)(k), r.ReadTxid) }
-func (k *timeKeyPart) ReadBinary(r *enc.Reader)   { rdBinVal((*time.Time)(k), r.ReadTime) }
+func (k *intKeyPart) ReadBinary(r *enc.Reader) error    { return rdBinVal((*int64)(k), r.ReadInt) }
+func (k *uintKeyPart) ReadBinary(r *enc.Reader) error   { return rdBinVal((*uint64)(k), r.ReadUint) }
+func (k *stringKeyPart) ReadBinary(r *enc.Reader) error { return rdBinVal((*string)(k), r.ReadString) }
+func (k *hashKeyPart) ReadBinary(r *enc.Reader) error   { return rdBinVal((*[32]byte)(k), r.ReadHash2) }
+func (k *bytesKeyPart) ReadBinary(r *enc.Reader) error  { return rdBinVal((*[]byte)(k), r.ReadBytes) }
+func (k *urlKeyPart) ReadBinary(r *enc.Reader) error    { return rdBinPtr((*url.URL)(k), r.ReadUrl) }
+func (k *txidKeyPart) ReadBinary(r *enc.Reader) error   { return rdBinPtr((*url.TxID)(k), r.ReadTxid) }
+func (k *timeKeyPart) ReadBinary(r *enc.Reader) error   { return rdBinVal((*time.Time)(k), r.ReadTime) }
 
 func (k intKeyPart) WriteBinary2(w *enc2) error    { return w.EncodeInt(int64(k)) }
 func (k uintKeyPart) WriteBinary2(w *enc2) error   { return w.EncodeUint(uint64(k)) }
@@ -180,16 +184,23 @@ func (k *urlKeyPart) Value() any   { return (*url.URL)(k) }
 func (k *txidKeyPart) Value() any  { return (*url.TxID)(k) }
 func (k timeKeyPart) Value() any   { return time.Time(k) }
 
-func rdBinVal[V any](v *V, read func(uint) (V, bool)) {
+func rdBinVal[V any](v *V, read func(uint) (V, bool)) error {
 	// Read with field = 0 to tell the reader to skip the field number
 	u, _ := read(0)
 	*v = u
+	return nil
 }
 
-func rdBinPtr[V any](v *V, read func(uint) (*V, bool)) {
+func rdBinPtr[V any](v *V, read func(uint) (*V, bool)) error {
 	// Read with field = 0 to tell the reader to skip the field number
 	u, _ := read(0)
+	if u == nil {
+		// The reader returns nil for an empty or unparseable value. Refuse it
+		// instead of dereferencing nil.
+		return errors.EncodingError.With("invalid key part: missing or invalid value")
+	}
 	*v = *u
+	return nil
 }
 
 func rdBin2[V any](v *V, read func() (V, error)) error {

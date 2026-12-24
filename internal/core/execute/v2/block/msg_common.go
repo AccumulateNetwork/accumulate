@@ -247,20 +247,98 @@ func (m *MessageContext) callMessageValidator(batch *database.Batch, msg messagi
 	return st, errors.UnknownError.Wrap(err)
 }
 
+// bundleTxnIndex indexes the messages of a bundle that carry a transaction.
+type bundleTxnIndex struct {
+	// baikonur is whether block anchors were unwrapped when the index was
+	// built.
+	baikonur bool
+
+	// candidates maps a transaction hash to the positions, in bundle order,
+	// of the messages that carry a transaction with that hash, remote or not.
+	candidates map[[32]byte][]int
+
+	// stop is the position of the first message whose check panicked, or the
+	// number of messages. Messages at or after stop are not indexed.
+	stop int
+}
+
+// bundleTxnView is the message the bundle transaction lookup examines.
+func bundleTxnView(msg messaging.Message, baikonur bool) messaging.Message {
+	// Look inside block anchors
+	if blk, ok := msg.(*messaging.BlockAnchor); ok && baikonur {
+		return blk.Anchor
+	}
+	return msg
+}
+
+// bundleTxnMatch is the per-message check of the bundle transaction lookup.
+func bundleTxnMatch(msg messaging.Message, hash [32]byte, baikonur bool) (*protocol.Transaction, bool) {
+	txn, ok := messaging.UnwrapAs[messaging.MessageWithTransaction](bundleTxnView(msg, baikonur))
+	if ok &&
+		txn.GetTransaction().Body.Type() != protocol.TransactionTypeRemote &&
+		txn.Hash() == hash {
+		return txn.GetTransaction(), true
+	}
+	return nil, false
+}
+
+// buildTxnIndex records, for each message that carries a transaction, the
+// hash of that transaction. Remote placeholders are included because a
+// placeholder may be resolved in place, which keeps its hash and drops the
+// remote body; the lookup applies the remote check when it runs. A lookup
+// checks its candidates in order with the same per-message check as the
+// ordered scan, and falls back to the ordered scan if stop was reached early,
+// so a message whose check panics is reached only when the scan would have
+// reached it.
+func (b *bundle) buildTxnIndex(baikonur bool) *bundleTxnIndex {
+	x := &bundleTxnIndex{baikonur: baikonur, candidates: map[[32]byte][]int{}, stop: len(b.messages)}
+	for i, msg := range b.messages {
+		h, ok, panicked := bundleTxnHash(bundleTxnView(msg, baikonur))
+		if panicked {
+			x.stop = i
+			break
+		}
+		if ok {
+			x.candidates[h] = append(x.candidates[h], i)
+		}
+	}
+	return x
+}
+
+func bundleTxnHash(msg messaging.Message) (h [32]byte, ok, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			h, ok, panicked = [32]byte{}, false, true
+		}
+	}()
+	txn, ok := messaging.UnwrapAs[messaging.MessageWithTransaction](msg)
+	if !ok {
+		return h, false, false
+	}
+	_ = txn.GetTransaction().Body.Type()
+	return txn.Hash(), true, false
+}
+
 // getTransaction loads a transaction from the database or from the message bundle.
 func (b *bundle) getTransaction(batch *database.Batch, hash [32]byte) (*protocol.Transaction, error) {
-	// Look in the bundle
-	for _, msg := range b.messages {
-		// Look inside block anchors
-		if blk, ok := msg.(*messaging.BlockAnchor); ok && b.Executor.globals.Active.ExecutorVersion.V2BaikonurEnabled() {
-			msg = blk.Anchor
+	// Look in the bundle. The index gives the same answer as scanning
+	// b.messages in order; see buildTxnIndex.
+	baikonur := b.Executor.globals.Active.ExecutorVersion.V2BaikonurEnabled()
+	if b.txnIndex == nil || b.txnIndex.baikonur != baikonur {
+		b.txnIndex = b.buildTxnIndex(baikonur)
+	}
+	for _, i := range b.txnIndex.candidates[hash] {
+		if txn, ok := bundleTxnMatch(b.messages[i], hash, baikonur); ok {
+			return txn, nil
 		}
-
-		txn, ok := messaging.UnwrapAs[messaging.MessageWithTransaction](msg)
-		if ok &&
-			txn.GetTransaction().Body.Type() != protocol.TransactionTypeRemote &&
-			txn.Hash() == hash {
-			return txn.GetTransaction(), nil
+	}
+	if b.txnIndex.stop < len(b.messages) {
+		// The index stops at a message whose check could not be completed.
+		// Scan as before so that message is evaluated exactly as it was.
+		for _, msg := range b.messages {
+			if txn, ok := bundleTxnMatch(msg, hash, baikonur); ok {
+				return txn, nil
+			}
 		}
 	}
 
@@ -274,13 +352,90 @@ func (b *bundle) getTransaction(batch *database.Batch, hash [32]byte) (*protocol
 	return txn.GetTransaction(), nil
 }
 
+// bundleSigIndex indexes the messages of a bundle that carry a signature.
+type bundleSigIndex struct {
+	// first maps a signature message hash to the position of the first
+	// message in the bundle with that hash.
+	first map[[32]byte]int
+
+	// stop is the position of the first message whose hash panicked, or the
+	// number of messages. Messages at or after stop are not indexed.
+	stop int
+}
+
+// bundleSigMatch is the per-message check of the bundle signature lookup.
+func bundleSigMatch(msg messaging.Message, hash [32]byte) (messaging.MessageWithSignature, bool) {
+	sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
+	if ok && sig.Hash() == hash {
+		return sig, true
+	}
+	return nil, false
+}
+
+// buildSigIndex hashes each message with a signature once. A lookup that
+// finds its hash before stop returns the message the ordered scan would have
+// returned. A lookup that does not falls back to the ordered scan if stop was
+// reached early, so a message whose hash panics is reached only when the scan
+// would have reached it.
+func (b *bundle) buildSigIndex() *bundleSigIndex {
+	x := &bundleSigIndex{first: map[[32]byte]int{}, stop: len(b.messages)}
+	for i, msg := range b.messages {
+		h, ok, panicked := bundleSigHash(msg)
+		if panicked {
+			x.stop = i
+			break
+		}
+		if !ok {
+			continue
+		}
+		if _, dup := x.first[h]; !dup {
+			x.first[h] = i
+		}
+	}
+	return x
+}
+
+func bundleSigHash(msg messaging.Message) (h [32]byte, ok, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			h, ok, panicked = [32]byte{}, false, true
+		}
+	}()
+	sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
+	if !ok {
+		return h, false, false
+	}
+	return sig.Hash(), true, false
+}
+
 // GetSignatureAs loads a Signature from the database or from the message bundle.
 func (b *bundle) GetSignatureAs(batch *database.Batch, hash [32]byte) (protocol.Signature, error) {
-	// Look in the bundle
-	for _, msg := range b.messages {
-		sig, ok := messaging.UnwrapAs[messaging.MessageWithSignature](msg)
-		if ok && sig.Hash() == hash {
+	// Look in the bundle. The index gives the same answer as scanning
+	// b.messages in order for the first message with a signature whose hash
+	// matches; see buildSigIndex.
+	if b.sigIndex == nil {
+		b.sigIndex = b.buildSigIndex()
+	}
+	scan := b.sigIndex.stop < len(b.messages)
+	if i, ok := b.sigIndex.first[hash]; ok {
+		// Lookups name signature message hashes, which cover only the
+		// signature, and nothing changes a bundle signature. A block anchor
+		// hashes its whole body, which can change when its transaction is
+		// resolved in place, so check the hit again and scan on a mismatch.
+		sig, _ := messaging.UnwrapAs[messaging.MessageWithSignature](b.messages[i])
+		if sig.Hash() == hash {
 			return sig.GetSignature(), nil
+		}
+		scan = true
+	}
+	if scan {
+		// The index stops at a message whose hash could not be computed, or
+		// a hit no longer matches. Scan as before so every message is
+		// evaluated exactly as it was.
+		for _, msg := range b.messages {
+			if sig, ok := bundleSigMatch(msg, hash); ok {
+				return sig.GetSignature(), nil
+			}
 		}
 	}
 
@@ -400,6 +555,9 @@ func (m *MessageContext) recordMessageAndStatus(batch *database.Batch, status *p
 	// If this message was caused by another message, record that
 	if msg, ok := m.message.(messaging.MessageWithCauses); ok {
 		for _, cause := range msg.GetCauses() {
+			if cause == nil {
+				continue
+			}
 			err = batch.Message(msg.Hash()).Cause().Add(cause)
 			if err != nil {
 				return errors.UnknownError.WithFormat("add cause: %w", err)

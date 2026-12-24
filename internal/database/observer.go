@@ -7,6 +7,7 @@
 package database
 
 import (
+	"gitlab.com/accumulatenetwork/accumulate/pkg/database/values"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
 )
 
@@ -26,6 +27,26 @@ func NewDatabaseObserver() Observer {
 }
 
 func zero[T any]() (z T) { return z }
+
+// probeState returns what loadState(lastErr, true, v.Get) returns, and has the
+// same effect on v and lastErr. It asks values.Exists first, so a value that is
+// missing from a nested batch and its parents costs no not-found error.
+func probeState[T any](lastErr *error, v values.Value[T]) T {
+	if *lastErr != nil {
+		return zero[T]()
+	}
+
+	ok, err := values.Exists(v)
+	if err != nil {
+		*lastErr = err
+		return zero[T]()
+	}
+	if !ok {
+		return zero[T]()
+	}
+
+	return loadState(lastErr, true, v.Get)
+}
 
 func loadState[T any](lastErr *error, allowMissing bool, get func() (T, error)) T {
 	if *lastErr != nil {

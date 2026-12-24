@@ -386,7 +386,8 @@ func convertNodeKey(inst *Instance) (*tmp2p.NodeKey, error) {
 		if key != nil {
 			switch k := key.(type) {
 			case *RawPrivateKey:
-				inst.logger.Info("P2P key is RawPrivateKey", "address", k.Address)
+				// Do not log k.Address: for a raw key it is the private key (#4494)
+				inst.logger.Info("P2P key is RawPrivateKey")
 			case *CometNodeKeyFile:
 				inst.logger.Info("P2P key is CometNodeKeyFile", "path", k.Path)
 			case *TransientPrivateKey:

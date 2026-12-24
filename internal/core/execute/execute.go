@@ -40,6 +40,15 @@ type Executor interface {
 	Init(validators []*ValidatorUpdate) (additional []*ValidatorUpdate, err error)
 
 	// Validate validates a set of messages.
+	//
+	// recheck is true only when the node is re-validating an envelope it holds
+	// in its mempool (CheckTx type Recheck). It means these exact envelope
+	// bytes already passed Validate on this node, with recheck false. The v2
+	// executor relies on that and skips signature cryptography, so a caller
+	// must never pass true for an envelope that has not been through a full
+	// Validate on this node, such as a newly received or modified one. The v1
+	// executor uses the flag differently: it selects a fresh batch instead of
+	// the shared CheckTx batch and verifies as usual.
 	Validate(envelope *messaging.Envelope, recheck bool) ([]*protocol.TransactionStatus, error)
 
 	// Begin begins a Tendermint block.
@@ -108,6 +117,14 @@ type Block interface {
 
 	// Close closes the block and returns the end state of the block.
 	Close() (BlockState, error)
+}
+
+// EnvelopeNormalizer is implemented by a block that does not normalize
+// envelopes with [messaging.Envelope.Normalize]. A block of the v1 executor
+// normalizes as v1 did, so that history replays the same; whatever executes
+// a block's envelopes must normalize them as the block does.
+type EnvelopeNormalizer interface {
+	Normalize(*messaging.Envelope) ([]messaging.Message, error)
 }
 
 // BlockState is the state of a completed block.
