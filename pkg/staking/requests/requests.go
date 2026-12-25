@@ -74,14 +74,92 @@ import (
 	"strings"
 )
 
-// Kind is what a request asks the staking system to do. These are the only two
-// the validator fleet acts on.
+// Kind is what a request asks the staking system to do — the actions spec
+// §3.1 defines for acc://staking.acme/requests.
+//
+// Until 2026-08-27 only withdraw and register existed here, and the parser
+// did not merely ignore the rest: an entry whose marker it did not know
+// fell through to the "ancient registration" heuristic below and was read
+// as a REGISTRATION. A real changeType on acc://saisne.acme/stake parsed as
+// a re-registration to stakingValidator; changePayout, changeDelegate and
+// cancelRequest did the same. Silently wrong, not silently ignored.
+//
+// Every action in the spec's table is now a Kind, so an entry the fleet
+// does not act on is still READ correctly and can be shown for what it is.
+// Acting on them is a separate matter — see ActsOn.
 type Kind string
 
 const (
+	// The two the validator fleet fulfils.
 	KindWithdraw Kind = "withdraw"
 	KindRegister Kind = "register"
+
+	// Account lifecycle (spec §3.1). Recognised and reported; the fleet
+	// does not yet fulfil them.
+	KindUnstake  Kind = "unstakeAccount"
+	KindTransfer Kind = "transferTokens"
+
+	// Account changes (spec §3.1). Signer must be the account's authority.
+	KindChangePayout          Kind = "changePayout"
+	KindChangeDelegate        Kind = "changeDelegate"
+	KindChangeType            Kind = "changeType"
+	KindChangeDelegatorPayout Kind = "changeDelegatorPayout"
+	KindRejectDelegates       Kind = "rejectDelegates"
+	KindCancelRequest         Kind = "cancelRequest"
+	KindRegisterIdentity      Kind = "registerIdentity"
 )
+
+// allKinds is every action spec §3.1 names, keyed by its lower-cased
+// canonical spelling. One table drives contract parsing, legacy markers and
+// display, so a kind cannot be recognised in one path and unknown in
+// another — which is exactly how changeType came to be misread.
+var allKinds = map[string]Kind{
+	"withdraw":              KindWithdraw,
+	"withdrawtokens":        KindWithdraw,
+	"register":              KindRegister,
+	"addaccount":            KindRegister,
+	"unstakeaccount":        KindUnstake,
+	"transfertokens":        KindTransfer,
+	"changepayout":          KindChangePayout,
+	"changedelegate":        KindChangeDelegate,
+	"changetype":            KindChangeType,
+	"changedelegatorpayout": KindChangeDelegatorPayout,
+	"rejectdelegates":       KindRejectDelegates,
+	"cancelrequest":         KindCancelRequest,
+	"registeridentity":      KindRegisterIdentity,
+}
+
+// Marker is the wallet's spelling of this action — the bare marker it
+// writes as the entry's first part. Kind values for the nine account and
+// lifecycle actions already ARE the wallet's spelling; the two the fleet
+// fulfils carry historical Go names and map back here.
+func (k Kind) Marker() string {
+	switch k {
+	case KindRegister:
+		return "addAccount"
+	case KindWithdraw:
+		return "withdrawTokens"
+	default:
+		return string(k)
+	}
+}
+
+// KindOf resolves a spelling to its Kind. The bool reports recognition.
+func KindOf(s string) (Kind, bool) {
+	k, ok := allKinds[strings.ToLower(strings.TrimSpace(s))]
+	return k, ok
+}
+
+// ActsOn reports whether the validator fleet FULFILS this kind today.
+//
+// Stated explicitly rather than left implicit, because "the parser knows
+// it" and "the fleet does it" are different claims and conflating them is
+// what makes an unimplemented action look implemented. A recognised kind
+// the fleet does not act on is reported to the operator and applied to
+// nothing.
+func (k Kind) ActsOn() bool {
+	return k == KindWithdraw || k == KindRegister
+}
 
 // Era is the encoding an entry was written in.
 type Era int
@@ -287,9 +365,84 @@ func (r *Request) Validate() error {
 		}
 		return nil
 
+	// The wallet's other actions. Each is judged on its OWN required
+	// fields — the subject it names and the value it changes.
+	//
+	// This used to be a blanket refusal: "not a staking request; the fleet
+	// acts on withdraw and register only". That described the FULFILMENT
+	// set and applied it to validity, so every other action the wallet can
+	// write was declared invalid. Whether the fleet acts on a request is
+	// Kind.ActsOn; whether the request is well formed is this method.
+
+	case KindTransfer:
+		if r.Account == "" || r.Destination == "" {
+			return fmt.Errorf("a transfer request needs an account and a recipient")
+		}
+		if !amountPattern.MatchString(r.Amount) {
+			return fmt.Errorf("amount %q must be a plain decimal such as 12.5", r.Amount)
+		}
+		return nil
+
+	case KindUnstake:
+		if r.Account == "" {
+			return fmt.Errorf("an unstake request needs an account")
+		}
+		return nil
+
+	case KindChangeType:
+		if r.Account == "" || r.Type == "" {
+			return fmt.Errorf("a changeType request needs an account and a type")
+		}
+		if _, ok := CanonicalClass(r.Type); !ok {
+			return fmt.Errorf("%q is not a staking class — use one of %s",
+				r.Type, strings.Join(Classes, ", "))
+		}
+		return nil
+
+	case KindChangePayout:
+		if r.Account == "" || r.Destination == "" {
+			return fmt.Errorf("a changePayout request needs an account and a destination")
+		}
+		return nil
+
+	case KindChangeDelegate:
+		if r.Account == "" || r.Delegate == "" {
+			return fmt.Errorf("a changeDelegate request needs an account and a delegate")
+		}
+		return nil
+
+	case KindChangeDelegatorPayout:
+		if r.Identity == "" || r.Destination == "" {
+			return fmt.Errorf("a changeDelegatorPayout request needs an identity and a destination")
+		}
+		return nil
+
+	case KindRejectDelegates, KindRegisterIdentity:
+		if r.Identity == "" {
+			return fmt.Errorf("a %s request needs an identity", r.Kind)
+		}
+		return nil
+
+	case KindCancelRequest:
+		// Two ways to name the target (spec §3.1): the transaction, or a
+		// description of it — account + amount + destination — which
+		// revokes the LAST matching request that has not executed. The
+		// description form exists for the case it is named after: a
+		// request filed twice and meant once.
+		if r.RequestTx != "" {
+			return nil
+		}
+		if r.Account != "" && r.Amount != "" && r.Destination != "" {
+			if !amountPattern.MatchString(r.Amount) {
+				return fmt.Errorf("amount %q must be a plain decimal such as 12.5", r.Amount)
+			}
+			return nil
+		}
+		return fmt.Errorf("a cancelRequest names its target either by request=<txid> " +
+			"or by account, amount and destination together")
+
 	default:
-		return fmt.Errorf("%q is not a staking request; the fleet acts on %q and %q only",
-			r.Kind, KindWithdraw, KindRegister)
+		return fmt.Errorf("%q is not an action the wallet defines", r.Kind)
 	}
 }
 
@@ -322,22 +475,79 @@ func (r *Request) Encode() ([][]byte, error) {
 		return nil, err
 	}
 
-	e := contractEntry{ActionType: string(r.Kind)}
+	// The WALLET's encoding, because the wallet is what writes requests:
+	// a bare action marker followed by its fields as sorted key=value
+	// parts (core/wallet internal/staking.FormatActions). Its
+	// action_test.go golden vectors are the byte-level contract and are
+	// mirrored in wallet_vectors_test.go here.
+	//
+	// This used to emit a JSON object — {"actionType":"register",...} — a
+	// dialect nothing else spoke. Round-tripping a wallet entry through
+	// Parse then Encode produced bytes the wallet could not read, which is
+	// the fork this package exists to prevent.
+	fields := map[string]string{}
+	put := func(k, v string) {
+		if v != "" {
+			fields[k] = v
+		}
+	}
 	switch r.Kind {
-	case KindWithdraw:
-		e.Account, e.Destination, e.Amount = r.Account, r.Destination, r.Amount
 	case KindRegister:
-		e.Type, e.Stake, e.Rewards, e.Delegate = r.Type, r.Stake, r.Rewards, r.Delegate
+		put("account", r.subjectAccount())
+		put("type", r.Type)
+		put("payout", r.Rewards)
+		put("delegate", r.Delegate)
+	case KindWithdraw, KindTransfer:
+		put("account", r.Account)
+		put("recipient", r.Destination)
+		put("amount", r.Amount)
+	case KindUnstake:
+		put("account", r.Account)
+	case KindChangePayout:
+		put("account", r.Account)
+		put("destination", r.Destination)
+	case KindChangeDelegate:
+		put("account", r.Account)
+		put("delegate", r.Delegate)
+	case KindChangeType:
+		put("account", r.Account)
+		put("type", r.Type)
+	case KindChangeDelegatorPayout:
+		put("identity", r.Identity)
+		put("destination", r.Destination)
+	case KindRejectDelegates, KindRegisterIdentity:
+		put("identity", r.Identity)
+	case KindCancelRequest:
+		// Whichever form the caller supplied; Validate has already
+		// established that one of them is complete.
+		put("request", r.RequestTx)
+		put("account", r.Account)
+		put("amount", r.Amount)
+		put("destination", r.Destination)
+	default:
+		return nil, fmt.Errorf("cannot encode %q: not an action the wallet defines", r.Kind)
 	}
 
-	b, err := json.Marshal(e)
-	if err != nil {
-		return nil, fmt.Errorf("encode staking request: %w", err)
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
 	}
-	// One entry, one request. Two payloads would share an entry hash and so a
-	// fulfillment memo, making their fulfillments indistinguishable — the fleet
-	// refuses such an entry whole.
-	return [][]byte{b}, nil
+	sort.Strings(keys)
+
+	parts := [][]byte{[]byte(r.Kind.Marker())}
+	for _, k := range keys {
+		parts = append(parts, []byte(k+"="+fields[k]))
+	}
+	return parts, nil
+}
+
+// subjectAccount is the account a registration names. Legacy entries put
+// it in Stake, the wallet in Account; either is the same account.
+func (r *Request) subjectAccount() string {
+	if r.Stake != "" {
+		return r.Stake
+	}
+	return r.Account
 }
 
 // Parse decodes an entry of the requests account in any era.
@@ -398,8 +608,8 @@ func parseOneContract(part []byte) (*Request, bool) {
 	if err := json.Unmarshal(part, &e); err != nil {
 		return nil, false
 	}
-	kind := Kind(strings.ToLower(strings.TrimSpace(e.ActionType)))
-	if kind != KindWithdraw && kind != KindRegister {
+	kind, known := KindOf(e.ActionType)
+	if !known {
 		return nil, false
 	}
 	// Collect keys the contract does not define. json.Unmarshal ignores
