@@ -1111,7 +1111,7 @@ func TestChainUpdateAnchor(t *testing.T) {
 	// signature request was executed locally (i.e. did not produce a synthetic
 	// message). This is fragile but necessary to ensure the validity of this
 	// test.
-	require.ElementsMatch(t, []string{
+	want := []string{
 		// The credit payment and initial signature request are added to the
 		// principal's signature chain
 		"Account.acc://bob.acme/tokens.SignatureChain",
@@ -1125,9 +1125,18 @@ func TestChainUpdateAnchor(t *testing.T) {
 
 		// System chains
 		"Account.acc://bvn-BVN0.acme/ledger.BptChain",
+	}
 
-		// No other chains are modified
-	}, chains)
+	// Once KourouPatch1 is on, each block's hash is recorded on the block hash
+	// chain
+	ns, err := sim.S.Services().NetworkStatus(context.Background(), v3.NetworkStatusOptions{Partition: "BVN0"})
+	require.NoError(t, err)
+	if (&core.GlobalValues{Globals: ns.Globals, ExecutorVersion: ns.ExecutorVersion}).KourouPatchEnabled(network.KourouPatch1) {
+		want = append(want, "Account.acc://bvn-BVN0.acme/ledger.BlockHashChain")
+	}
+
+	// No other chains are modified
+	require.ElementsMatch(t, want, chains)
 
 	// Verify an anchor was produced
 	require.NotNil(t, ledger.Anchor)
