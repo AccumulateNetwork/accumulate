@@ -582,6 +582,29 @@ func newTestNetwork(t *testing.T, ctx context.Context, n int) *testNetwork {
 	return tn
 }
 
+// waitForBatchTopicPeers waits until every host's pubsub lists every other
+// host as subscribed to the partition's batch topic. A message published
+// before that is sent to no one, which is what made these tests fail on slow
+// CI runners: a fixed sleep was not always long enough.
+func (tn *testNetwork) waitForBatchTopicPeers(partition string) {
+	tn.t.Helper()
+	topic := fmt.Sprintf(gossip.TopicBatches, partition)
+	require.Eventually(tn.t, func() bool {
+		for i, ps := range tn.ps {
+			peers := map[peer.ID]bool{}
+			for _, id := range ps.ListPeers(topic) {
+				peers[id] = true
+			}
+			for j, h := range tn.hosts {
+				if i != j && !peers[h.ID()] {
+					return false
+				}
+			}
+		}
+		return true
+	}, 20*time.Second, 50*time.Millisecond, "gossip peers did not subscribe to %s", topic)
+}
+
 func (tn *testNetwork) connect(i, j int) {
 	pi := peer.AddrInfo{
 		ID:    tn.hosts[j].ID(),
@@ -613,8 +636,7 @@ func TestWorker_WithGossip_BroadcastBatch(t *testing.T) {
 	require.NoError(t, err)
 	defer gl2.Close()
 
-	// Wait for mesh to form
-	time.Sleep(500 * time.Millisecond)
+	tn.waitForBatchTopicPeers("test")
 
 	// Create workers
 	w1 := worker.New(worker.Config{
@@ -640,20 +662,20 @@ func TestWorker_WithGossip_BroadcastBatch(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// Wait for batch to be created and broadcast
-	time.Sleep(500 * time.Millisecond)
-
-	// Worker 2 should have received the batch
-	batches := w1.AvailableBatches()
+	// Wait for worker 1 to seal the batch
+	var batches []types.BatchDigest
+	require.Eventually(t, func() bool {
+		batches = w1.AvailableBatches()
+		return len(batches) > 0
+	}, 10*time.Second, 20*time.Millisecond, "worker 1 did not create a batch")
 	require.Len(t, batches, 1)
 
-	// Give more time for gossip propagation
-	time.Sleep(500 * time.Millisecond)
-
-	// Verify worker 2 has the batch
-	batch, err := w2.GetBatch(batches[0])
-	require.NoError(t, err)
-	require.NotNil(t, batch, "worker 2 should have received the batch from worker 1")
+	// Wait for worker 2 to receive it
+	var batch *types.Batch
+	require.Eventually(t, func() bool {
+		batch, err = w2.GetBatch(batches[0])
+		return err == nil && batch != nil
+	}, 10*time.Second, 20*time.Millisecond, "worker 2 should have received the batch from worker 1")
 	assert.Equal(t, 3, batch.Len())
 
 	cancel()
@@ -680,7 +702,7 @@ func TestWorker_WithGossip_ReceiveIncomingBatches(t *testing.T) {
 	require.NoError(t, err)
 	defer gl2.Close()
 
-	time.Sleep(500 * time.Millisecond)
+	tn.waitForBatchTopicPeers("test")
 
 	// Create worker on node 2
 	w2 := worker.New(worker.Config{
@@ -700,13 +722,12 @@ func TestWorker_WithGossip_ReceiveIncomingBatches(t *testing.T) {
 	err = gl1.BroadcastBatch(ctx, batch)
 	require.NoError(t, err)
 
-	// Wait for propagation
-	time.Sleep(500 * time.Millisecond)
-
-	// Worker 2 should have stored the incoming batch
-	retrieved, err := w2.GetBatch(batch.Digest())
-	require.NoError(t, err)
-	require.NotNil(t, retrieved)
+	// Worker 2 should store the incoming batch
+	var retrieved *types.Batch
+	require.Eventually(t, func() bool {
+		retrieved, err = w2.GetBatch(batch.Digest())
+		return err == nil && retrieved != nil
+	}, 10*time.Second, 20*time.Millisecond, "worker 2 did not store the incoming batch")
 	assert.Equal(t, batch.Digest(), retrieved.Digest())
 	assert.Equal(t, 2, retrieved.Len())
 
