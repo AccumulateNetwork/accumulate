@@ -91,6 +91,9 @@ func (a *AbciApp) Execute(req *ExecuteRequest) (*ExecuteResponse, error) {
 	req2.Height = int64(req.Params.Index)
 	req2.Time = req.Params.Time
 	req2.Misbehavior = req.Params.Evidence
+	// The block hash is what consensus decided; the executor records it once
+	// KourouPatch1 is on, so pass it as CometBFT does.
+	req2.Hash = req.Params.Hash
 
 	if req.Params.IsLeader {
 		req2.ProposerAddress = a.Address
