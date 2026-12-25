@@ -147,10 +147,15 @@ func TestHaltDevNetIntegration(t *testing.T) {
 	require.True(t, status.Pending, "Halt should be pending after request")
 	t.Logf("Halt pending for partitions: %v", status.Partitions)
 
-	// Calculate when the next major block should occur
+	// Calculate when the next major block should occur. The node stops once
+	// every partition has processed that major block, and the BVN learns of
+	// it from a Directory anchor. Locally that takes 1-3 seconds after the
+	// boundary; on a loaded CI runner it has taken more than 10, which failed
+	// this test. Allow until the boundary after next: a node that never halts
+	// still fails, and one that halts on time is not slowed.
 	now := time.Now()
 	nextMinute := now.Truncate(time.Minute).Add(time.Minute)
-	waitTime := time.Until(nextMinute) + 10*time.Second // Add buffer for block processing
+	waitTime := time.Until(nextMinute.Add(time.Minute)) + 10*time.Second // Add buffer for block processing
 	t.Logf("Next major block expected around %s (waiting up to %s)", nextMinute.Format(time.RFC3339), waitTime)
 
 	// Wait for the instance to shut down
