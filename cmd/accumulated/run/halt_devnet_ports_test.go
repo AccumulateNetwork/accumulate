@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"testing"
+	"time"
 )
 
 // Candidate blocks are probed on a stride wider than the span one devnet
@@ -99,4 +100,42 @@ func udpFree(port int) bool {
 	}
 	_ = c.Close()
 	return true
+}
+
+// nodeTempDir returns a directory for a test that runs real nodes, removed
+// when the test ends. t.TempDir fails the test if one RemoveAll does not
+// empty the directory, and a stopped CometBFT node can still be writing:
+// its address book saves addrbook.json from a goroutine after Stop returns,
+// and nothing waits for it. Retry the removal instead.
+func nodeTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "accumulate-"+sanitizeTestName(t.Name())+"-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("remove %s: %v", dir, err)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
+func sanitizeTestName(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			b[i] = '_'
+		}
+	}
+	return string(b)
 }
