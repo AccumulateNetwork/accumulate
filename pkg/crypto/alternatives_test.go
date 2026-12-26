@@ -39,6 +39,30 @@ func TestFromECDSA(t *testing.T) {
 	}
 }
 
+// TestFromECDSALeadingZero exports a key whose first byte is zero; that
+// used to come out 31 bytes long and fail to import.
+func TestFromECDSALeadingZero(t *testing.T) {
+	d := make([]byte, 32)
+	d[31] = 1 // D = 1: every leading byte is zero
+	privKey, err := ToECDSA(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	privBytes := FromECDSA(privKey)
+	if len(privBytes) != 32 {
+		t.Fatalf("FromECDSA returned %d bytes, want 32", len(privBytes))
+	}
+
+	privKey2, err := ToECDSA(privBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if privKey.D.Cmp(privKey2.D) != 0 {
+		t.Fatal("Private keys don't match after round trip")
+	}
+}
+
 func TestFromECDSAPub(t *testing.T) {
 	// Generate a test private key
 	privKey, err := ecdsa.GenerateKey(S256(), rand.Reader)
