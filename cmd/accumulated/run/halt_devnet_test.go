@@ -59,7 +59,7 @@ func TestHaltDevNetIntegration(t *testing.T) {
 	defer cancel()
 
 	// Create a temporary directory for the devnet
-	rootDir := t.TempDir()
+	rootDir := nodeTempDir(t)
 
 	// Configure DevNet with a fast major block schedule (every minute)
 	globals := &network.GlobalValues{
@@ -192,7 +192,7 @@ func TestHaltDevNetCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	rootDir := t.TempDir()
+	rootDir := nodeTempDir(t)
 
 	// Configure DevNet - use a schedule far in the future so we can test cancel
 	globals := &network.GlobalValues{
@@ -298,7 +298,7 @@ func TestHaltDevNetAPIResponses(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	rootDir := t.TempDir()
+	rootDir := nodeTempDir(t)
 
 	globals := &network.GlobalValues{
 		Globals: &protocol.NetworkGlobals{
