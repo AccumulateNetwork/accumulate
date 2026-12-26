@@ -33,7 +33,15 @@ func FromECDSA(priv *ecdsa.PrivateKey) []byte {
 	if priv == nil {
 		return nil
 	}
-	return priv.D.Bytes()
+	// Pad to the curve's size: D.Bytes drops leading zero bytes, so about one
+	// key in 256 would export short and ToECDSA would refuse it. Like
+	// go-ethereum's PaddedBigBytes, return a D too large to fit as it is
+	// instead of panicking; no valid key is that large.
+	size := (priv.Params().BitSize + 7) / 8
+	if priv.D.BitLen() > 8*size {
+		return priv.D.Bytes()
+	}
+	return priv.D.FillBytes(make([]byte, size))
 }
 
 // ToECDSA creates a private key with the given D value.
