@@ -8,6 +8,7 @@ import (
 	"runtime/pprof"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/pprof/profile"
 )
@@ -23,8 +24,20 @@ func TrackGoroutines(ctx context.Context, t testing.TB, fn func(context.Context)
 
 func track(ctx context.Context, name string, fn func(context.Context)) error {
 	pprof.Do(ctx, pprof.Labels("test", name), fn)
-	runtime.Gosched()
-	return checkNoGoroutines("test", name)
+
+	// A goroutine that has returned can still be in the profile for a moment
+	// while it exits (CI caught one in runtime.goexit1), so look again for a
+	// short while before calling it a leak. A real leak is still there at the
+	// deadline.
+	deadline := time.Now().Add(time.Second)
+	for {
+		runtime.Gosched()
+		err := checkNoGoroutines("test", name)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func checkNoGoroutines(key, value string) error {
