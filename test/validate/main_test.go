@@ -578,6 +578,20 @@ func (s *ValidationTestSuite) TestMain() {
 
 	_, _ = key24, keymgr
 
+	// Before the threshold is raised: UpdateKey is not admitted for a page that
+	// requires multiple signatures until KourouPatch1
+	s.TB.Log("Update a key with only that key's signature")
+	st = s.BuildAndSubmitTxnSuccessfully(
+		build.Transaction().For(adi, "book", "2").
+			UpdateKey(key24, SignatureTypeED25519).
+			SignWith(adi, "book", "2").Version(4).Timestamp(&s.nonce).PrivateKey(key23))
+	s.StepUntil(
+		Txn(st.TxID).Succeeds())
+
+	page := QueryAccountAs[*KeyPage](s.Harness, adi.JoinPath("book", "2"))
+	doesNotHaveKey(s.T(), page, key23, SignatureTypeED25519)
+	hasKey(s.T(), page, key24, SignatureTypeED25519)
+
 	s.TB.Log("Set threshold to 2 of 2")
 	st = s.BuildAndSubmitTxnSuccessfully(
 		build.Transaction().For(adi, "book", "2").
@@ -595,18 +609,6 @@ func (s *ValidationTestSuite) TestMain() {
 			SignWith(adi, "book", "2").Version(5).Timestamp(&s.nonce).PrivateKey(key20))
 
 	s.EqualError(st.AsError(), "cannot require 0 signatures on a key page")
-
-	s.TB.Log("Update a key with only that key's signature")
-	st = s.BuildAndSubmitTxnSuccessfully(
-		build.Transaction().For(adi, "book", "2").
-			UpdateKey(key24, SignatureTypeED25519).
-			SignWith(adi, "book", "2").Version(5).Timestamp(&s.nonce).PrivateKey(key23))
-	s.StepUntil(
-		Txn(st.TxID).Succeeds())
-
-	page := QueryAccountAs[*KeyPage](s.Harness, adi.JoinPath("book", "2"))
-	doesNotHaveKey(s.T(), page, key23, SignatureTypeED25519)
-	hasKey(s.T(), page, key24, SignatureTypeED25519)
 
 	s.TB.Log("Create an ADI Token Account")
 	st = s.BuildAndSubmitTxnSuccessfully(
