@@ -606,19 +606,26 @@ func (app *Accumulator) CheckTx(_ context.Context, req *abci.RequestCheckTx) (rc
 	// 	resp.Priority = priority
 	// }
 
-	// When checking an initial submission (as opposed to a gossiped
-	// envelope), fail if any user message fails
+	// Refuse the envelope if any message fails (#4673). A failed message that is
+	// not a user message costs its sender nothing, so if it were admitted, for
+	// example beside a valid one, anyone could fill blocks with them.
+	//
+	// This does not lose legitimate system messages. One that was already
+	// delivered does not fail. One that does fail, such as an anchor signed by a
+	// validator this partition does not know yet, would fail in the block too,
+	// and that failure would be recorded for good. If it is refused here it can
+	// be sent again.
 	for i, result := range results {
-		_, ok := user[result.TxID.Hash()]
-		if !ok {
-			continue
-		}
-
-		if result.Error == nil {
+		_, isUser := user[result.TxID.Hash()]
+		if result.Error == nil || !isUser && !result.Failed() {
 			continue
 		}
 		resp.Code = uint32(protocol.ErrorCodeUnknownError)
 		resp.Log += fmt.Sprintf("envelope(%d/%s) %v;", i, result.Code.String(), result.Error)
+	}
+	if len(results) == 0 {
+		resp.Code = uint32(protocol.ErrorCodeUnknownError)
+		resp.Log += "envelope has no messages;"
 	}
 
 	// If a transaction body is 64 bytes, the batch fails.

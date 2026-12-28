@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.6.14
+
+Admission to the mempool is tightened again. No executor version change, no
+encoding change, and no change to execution: history replays the same. Upgrade
+validators before followers.
+
+- An envelope is refused if any of its messages fails, not only a user message
+  (#4673)
+- Stricter admission rules for hash-locked sends and releases, until the
+  network turns on KourouPatch1 (#4578, #4612)
+
 ## 1.4.6.13
 
 More malformed input is refused instead of crashing the node, and admission
