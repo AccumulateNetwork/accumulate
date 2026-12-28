@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"math/big"
 	"strings"
-	"time"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/hash"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
@@ -98,46 +97,28 @@ func (x UserSignature) Validate(batch *database.Batch, ctx *SignatureContext) (*
 	}
 
 	// Also admission policy
-	err = x.verifyHashLockAdmission(batch, ctx2, time.Now())
+	err = x.verifyHashLockAdmission(batch, ctx2)
 	return nil, errors.UnknownError.Wrap(err)
 }
 
-const (
-	// hashLockMinAdmission and hashLockMaxAdmission bound how far out a hash
-	// lock may expire when a signature for the send is admitted. They are an
-	// hour inside the bounds that execution applies (10 minutes and 30 days).
-	hashLockMinAdmission = time.Hour + 10*time.Minute
-	hashLockMaxAdmission = 30*24*time.Hour - time.Hour
-)
-
-// verifyHashLockAdmission applies stricter rules to hash-locked sends and to
-// releases, at validation only, until the network turns on KourouPatch1. From
-// then on execution applies its own rules and this does nothing.
+// verifyHashLockAdmission refuses hash-locked sends and applies stricter rules
+// to releases, at validation only, until the network turns on KourouPatch1.
+// From then on execution applies its own rules and this does nothing.
 //
 // It checks each user signature, not the transaction message, because the
 // transaction also travels with synthetic messages. Those must always be
 // admitted, or their sequence would stall. A transaction cannot execute without
 // a user signature, and that signature is only accepted by the signer's
 // partition, so every transaction passes through here at least once.
-func (x UserSignature) verifyHashLockAdmission(batch *database.Batch, ctx *userSigContext, now time.Time) error {
+func (x UserSignature) verifyHashLockAdmission(batch *database.Batch, ctx *userSigContext) error {
 	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
 		return nil
 	}
 
 	switch body := ctx.transaction.Body.(type) {
 	case *protocol.SendTokens:
-		lock := ctx.transaction.Header.HashLock
-		if lock == nil || lock.Expiration == nil {
-			return nil // Without an expiration the body is refused
-		}
-
-		// Execution must come soon after the last signature
-		if ctx.transaction.Header.HoldUntil != nil {
-			return errors.BadRequest.With("a hash-locked send cannot be held")
-		}
-		until := lock.Expiration.Sub(now)
-		if until < hashLockMinAdmission || until > hashLockMaxAdmission {
-			return errors.BadRequest.WithFormat("hashlock expiration must be between %v and %v in the future", hashLockMinAdmission, hashLockMaxAdmission)
+		if ctx.transaction.Header.HashLock != nil {
+			return errors.NotAllowed.With("hash-locked sends are not enabled on this network")
 		}
 
 	case *protocol.ReleaseLockedOperation:

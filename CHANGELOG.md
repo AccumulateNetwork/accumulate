@@ -8,8 +8,8 @@ validators before followers.
 
 - An envelope is refused if any of its messages fails, not only a user message
   (#4673)
-- Stricter admission rules for hash-locked sends and releases, until the
-  network turns on KourouPatch1 (#4578, #4612)
+- New hash-locked sends are refused, and releases have stricter admission
+  rules, until the network turns on KourouPatch1 (#4578, #4612)
 
 ## 1.4.6.13
 

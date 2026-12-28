@@ -14,11 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"gitlab.com/accumulatenetwork/accumulate/internal/core"
-	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/api/v3"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/build"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/errors"
-	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	. "gitlab.com/accumulatenetwork/accumulate/protocol"
@@ -53,7 +51,7 @@ func sendLocked(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalVa
 // block.
 func sendLockedAt(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues, genesis, expire time.Time, opts ...simulator.Option) *lockedDepositCase {
 	c := newLockedDepositCase(t, patch, bobHasAccount, g, genesis, opts...)
-	st := c.sim.BuildAndSubmitTxnSuccessfully(c.lockedSend(expire))
+	st := c.submitLockedSend(t, patch, expire)
 	if bobHasAccount {
 		c.sim.StepUntil(
 			Txn(st.TxID).Succeeds(),
@@ -116,6 +114,16 @@ func (c *lockedDepositCase) lockedSend(expire time.Time) build.SignatureBuilder 
 		SignWith(c.alice, "book", "1").Version(1).Timestamp(1).PrivateKey(c.aliceKey)
 }
 
+// submitLockedSend submits lockedSend. Without KourouPatch1 it is not admitted
+// (see TestHashLockSendAdmission), so put it in a block directly.
+func (c *lockedDepositCase) submitLockedSend(t *testing.T, patch uint64, expire time.Time) *TransactionStatus {
+	t.Helper()
+	if patch >= network.KourouPatch1 {
+		return c.sim.BuildAndSubmitTxnSuccessfully(c.lockedSend(expire))
+	}
+	return injectTxn(t, c.sim, c.alice, c.lockedSend(expire))
+}
+
 func (c *lockedDepositCase) balance(t *testing.T, u *url.URL) int64 {
 	return GetAccount[*TokenAccount](t, c.sim.DatabaseFor(u), u.JoinPath("tokens")).Balance.Int64()
 }
@@ -141,7 +149,7 @@ func TestFailedLockedDepositIsNotReleased(t *testing.T) {
 			c.sim.StepUntil(
 				Txn(id).Fails())
 		} else {
-			id = c.inject(t, c.bob, c.release(2))
+			id = injectTxn(t, c.sim, c.bob, c.release(2)).TxID
 			c.sim.StepUntil(
 				Txn(id).Succeeds())
 		}
@@ -294,13 +302,7 @@ func TestHashLockExpirationIsCheckedAgainstBlockTime(t *testing.T) {
 	// directly.
 	blockTimeValid := func(t *testing.T, patch uint64) (*lockedDepositCase, string) {
 		c := newLockedDepositCase(t, patch, true, nil, GenesisTime)
-		env, err := c.lockedSend(GenesisTime.Add(24 * time.Hour)).Done()
-		require.NoError(t, err)
-		require.Len(t, env.Transaction, 1)
-		id := env.Transaction[0].ID()
-		c.sim.SetBlockHookFor(c.alice, func(_ execute.BlockParams, envs []*messaging.Envelope) ([]*messaging.Envelope, bool) {
-			return append(envs, env), false
-		})
+		id := injectTxn(t, c.sim, c.alice, c.lockedSend(GenesisTime.Add(24*time.Hour))).TxID
 		c.sim.StepUntil(
 			Txn(id).IsDelivered())
 		return c, sendError(c, id)
@@ -309,7 +311,7 @@ func TestHashLockExpirationIsCheckedAgainstBlockTime(t *testing.T) {
 	// Valid by the node's clock, more than 30 days out by the block time
 	wallClockValid := func(t *testing.T, patch uint64) (*lockedDepositCase, string) {
 		c := newLockedDepositCase(t, patch, true, nil, GenesisTime)
-		st := c.sim.BuildAndSubmitTxnSuccessfully(c.lockedSend(time.Now().Add(24 * time.Hour)))
+		st := c.submitLockedSend(t, patch, time.Now().Add(24*time.Hour))
 		c.sim.StepUntil(
 			Txn(st.TxID).IsDelivered())
 		return c, sendError(c, st.TxID)

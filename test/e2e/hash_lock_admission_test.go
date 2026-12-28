@@ -15,6 +15,7 @@ import (
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/execute"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/build"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/types/messaging"
+	"gitlab.com/accumulatenetwork/accumulate/pkg/types/network"
 	"gitlab.com/accumulatenetwork/accumulate/pkg/url"
 	. "gitlab.com/accumulatenetwork/accumulate/protocol"
 	. "gitlab.com/accumulatenetwork/accumulate/test/harness"
@@ -33,14 +34,19 @@ func (c *lockedDepositCase) release(ts uint64) build.SignatureBuilder {
 		SignWith(c.bob, "book", "1").Version(1).Timestamp(ts).PrivateKey(c.bobKey)
 }
 
-// inject puts an envelope in a block without admitting it first.
-func (c *lockedDepositCase) inject(t *testing.T, u *url.URL, b build.SignatureBuilder) *url.TxID {
+// injectTxn puts a transaction in the next block of the principal's partition
+// without admitting it first. Until the network turns on KourouPatch1,
+// hash-locked sends are not admitted, but blocks that have one execute as
+// before.
+func injectTxn(t *testing.T, sim *Sim, principal *url.URL, b build.SignatureBuilder) *TransactionStatus {
+	t.Helper()
 	env, err := b.Done()
 	require.NoError(t, err)
-	c.sim.SetBlockHookFor(u, func(_ execute.BlockParams, envs []*messaging.Envelope) ([]*messaging.Envelope, bool) {
+	require.Len(t, env.Transaction, 1)
+	sim.SetBlockHookFor(principal, func(_ execute.BlockParams, envs []*messaging.Envelope) ([]*messaging.Envelope, bool) {
 		return append(envs, env), false
 	})
-	return env.Transaction[0].ID()
+	return &TransactionStatus{TxID: env.Transaction[0].ID()}
 }
 
 // A release of a locked deposit that was not delivered is not admitted.
@@ -63,7 +69,7 @@ func TestReleaseAdmission(t *testing.T) {
 
 	t.Run("ExecutionUnchanged", func(t *testing.T) {
 		c := setup(t)
-		id := c.inject(t, c.bob, c.release(2))
+		id := injectTxn(t, c.sim, c.bob, c.release(2)).TxID
 		c.sim.StepUntil(Txn(id).Succeeds())
 		require.Equal(t, int64(10*AcmePrecision), c.balance(t, c.bob))
 	})
@@ -109,20 +115,50 @@ func TestReleaseAdmissionOtherPartition(t *testing.T) {
 	require.Zero(t, c.balance(t, c.bob))
 }
 
-// A hash-locked send is admitted only if its expiration is well inside the
-// bounds that execution applies.
+// A hash-locked send is not admitted until the network turns on KourouPatch1.
+// Execution is unchanged, so earlier blocks replay as they did.
 func TestHashLockSendAdmission(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	c := newLockedDepositCase(t, 0, true, vandenberg(), now, simulator.UseABCI())
-	for _, d := range []time.Duration{15 * time.Minute, 65 * time.Minute, 30*24*time.Hour - 30*time.Minute} {
-		c.requireRefused(t, "BVN0", c.lockedSend(now.Add(d)), "hashlock expiration must be between")
-	}
+	expire := now.Add(24 * time.Hour)
 
-	env, err := c.lockedSend(now.Add(24 * time.Hour)).Done()
-	require.NoError(t, err)
-	st := c.sim.SubmitSuccessfully(env)
-	c.sim.StepUntil(Txn(st[0].TxID).Succeeds())
-	require.Equal(t, int64(90*AcmePrecision), c.balance(t, c.alice))
+	t.Run("Refused", func(t *testing.T) {
+		c := newLockedDepositCase(t, 0, true, vandenberg(), now, simulator.UseABCI())
+		c.requireRefused(t, "BVN0", c.lockedSend(expire), "hash-locked sends are not enabled")
+		c.sim.StepN(50)
+		require.Equal(t, int64(100*AcmePrecision), c.balance(t, c.alice))
+	})
+
+	t.Run("ExecutionUnchanged", func(t *testing.T) {
+		c := newLockedDepositCase(t, 0, true, vandenberg(), now, simulator.UseABCI())
+		st := injectTxn(t, c.sim, c.alice, c.lockedSend(expire))
+		c.sim.StepUntil(
+			Txn(st.TxID).Succeeds(),
+			Txn(st.TxID).Produced().Succeeds())
+		require.Equal(t, int64(90*AcmePrecision), c.balance(t, c.alice))
+	})
+
+	t.Run("PlainSend", func(t *testing.T) {
+		c := newLockedDepositCase(t, 0, true, vandenberg(), now, simulator.UseABCI())
+		st := c.sim.BuildAndSubmitTxnSuccessfully(
+			build.Transaction().For(c.alice, "tokens").
+				SendTokens(10, AcmePrecisionPower).To(c.bob, "tokens").
+				SignWith(c.alice, "book", "1").Version(1).Timestamp(1).PrivateKey(c.aliceKey))
+		c.sim.StepUntil(
+			Txn(st.TxID).Succeeds(),
+			Txn(st.TxID).Produced().Succeeds())
+		require.Equal(t, int64(10*AcmePrecision), c.balance(t, c.bob))
+	})
+
+	t.Run("Patched", func(t *testing.T) {
+		g := vandenberg()
+		g.ExecutorVersion = ExecutorVersionV2Kourou
+		c := newLockedDepositCase(t, network.KourouPatch1, true, g, now, simulator.UseABCI())
+		st := c.sim.BuildAndSubmitTxnSuccessfully(c.lockedSend(expire))
+		c.sim.StepUntil(
+			Txn(st.TxID).Succeeds(),
+			Txn(st.TxID).Produced().Succeeds())
+		require.Equal(t, int64(90*AcmePrecision), c.balance(t, c.alice))
+	})
 }
 
 // requireRefused submits the envelope to the partition's CheckTx and requires
