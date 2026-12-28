@@ -70,7 +70,7 @@ func TestDelegate_RotatesOwnEntryBelowThreshold(t *testing.T) {
 
 	// Bob, one of seven delegates, rotates the key on his own entry — signing
 	// only with his own book.
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectEnvelopeTxn(t, sim, bob,
 		build.Transaction().
 			For(alice, "book", "1").
 			UpdateKey(bobNewKey, SignatureTypeED25519).
@@ -122,7 +122,7 @@ func TestDelegate_UpdateKeyAddsSideKeyPreservingDelegate(t *testing.T) {
 	require.Empty(t, entry.(*KeySpec).PublicKeyHash, "precondition: entry is delegate-only")
 
 	// Bob attaches a side key to his own entry
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectEnvelopeTxn(t, sim, bob,
 		build.Transaction().
 			For(alice, "book", "1").
 			UpdateKey(sideKey, SignatureTypeED25519).

@@ -98,7 +98,55 @@ func (x UserSignature) Validate(batch *database.Batch, ctx *SignatureContext) (*
 
 	// Also admission policy
 	err = x.verifyHashLockAdmission(batch, ctx2)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
+	// Also admission policy
+	err = x.verifyUpdateKeyAdmission(batch, ctx2)
 	return nil, errors.UnknownError.Wrap(err)
+}
+
+// verifyUpdateKeyAdmission refuses UpdateKey for a page that requires more than
+// one signature, at validation only, until the network turns on KourouPatch1.
+// From then on UpdateKey changes the page version and this does nothing. Keys
+// on such a page can be changed with UpdateKeyPage.
+//
+// Like verifyHashLockAdmission, it checks each user signature, not the
+// transaction message.
+func (x UserSignature) verifyUpdateKeyAdmission(batch *database.Batch, ctx *userSigContext) error {
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+	if ctx.transaction.Body.Type() != protocol.TransactionTypeUpdateKey {
+		return nil
+	}
+
+	// A held transaction executes later, when the page may have changed
+	if ctx.transaction.Header.HoldUntil != nil {
+		return errors.NotAllowed.With("a key update cannot be held")
+	}
+
+	// A delegate may sign on another partition, where the page's threshold
+	// cannot be checked
+	principal := ctx.transaction.Header.Principal
+	partition, err := ctx.Executor.Router.RouteAccount(principal)
+	if err != nil {
+		return errors.BadRequest.WithFormat("route principal: %w", err)
+	}
+	if !strings.EqualFold(partition, ctx.Executor.Describe.PartitionId) {
+		return errors.NotAllowed.With("a key update must be signed on the partition of its page; use UpdateKeyPage")
+	}
+
+	var page *protocol.KeyPage
+	err = batch.Account(principal).Main().GetAs(&page)
+	if err != nil {
+		return errors.UnknownError.WithFormat("load key page: %w", err)
+	}
+	if page.GetSignatureThreshold() > 1 {
+		return errors.NotAllowed.With("the key page requires multiple signatures; use UpdateKeyPage")
+	}
+	return nil
 }
 
 // verifyHashLockAdmission refuses hash-locked sends and applies stricter rules

@@ -42,7 +42,7 @@ func TestUpdateKey(t *testing.T) {
 	})
 
 	// Update the key
-	st := sim.BuildAndSubmitSuccessfully(
+	st := injectEnvelope(t, sim, alice,
 		build.Transaction().
 			For(alice, "book", "1").
 			UpdateKey(otherKey, SignatureTypeED25519).
@@ -82,7 +82,7 @@ func TestUpdateKey_MultisigDelegate(t *testing.T) {
 	})
 
 	// Update the key
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectEnvelopeTxn(t, sim, bob,
 		build.Transaction().
 			For(alice, "book", "1").
 			UpdateKey(bobKey1, SignatureTypeED25519).
@@ -93,7 +93,7 @@ func TestUpdateKey_MultisigDelegate(t *testing.T) {
 		Txn(st.TxID).IsPending())
 
 	// Sign with the second key
-	sim.BuildAndSubmitSuccessfully(
+	injectEnvelope(t, sim, bob,
 		build.SignatureForTxID(st.TxID).
 			Url(bob, "book", "1").Version(1).Timestamp(&timestamp).PrivateKey(bobKey2))
 
@@ -200,7 +200,7 @@ func TestUpdateKey_TwoDelegates(t *testing.T) {
 	CreditCredits(t, sim.DatabaseFor(charlie), charlie.JoinPath("book", "1"), 1e9)
 
 	// Update the key
-	st := sim.BuildAndSubmitSuccessfully(
+	st := injectEnvelope(t, sim, charlie,
 		build.Transaction().For(alice, "book", "1").
 			UpdateKey(charlieKey, SignatureTypeED25519).
 			SignWith(charlie, "book", "1").Version(1).Timestamp(&timestamp).PrivateKey(charlieKey))

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.6.15
+
+Admission to the mempool and the node's admin endpoint are tightened. No
+executor version change, no encoding change, and no change to execution:
+history replays the same. Upgrade validators before followers.
+
+- UpdateKey is refused for a key page that requires more than one signature,
+  or whose page is on another partition than the signer, until the network
+  turns on KourouPatch1. Use UpdateKeyPage instead (#3579)
+- `/admin/halt` answers only direct requests from the same machine
+
 ## 1.4.6.14
 
 Admission to the mempool is tightened again. No executor version change, no
