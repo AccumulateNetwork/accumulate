@@ -43,16 +43,16 @@ type lockedDepositCase struct {
 // simulator's clock starts now and the hash lock expires a day later, so the
 // expiration is valid by the node's clock (when the send is admitted) and by
 // the block time (when it is executed).
-func sendLocked(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues) *lockedDepositCase {
+func sendLocked(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues, opts ...simulator.Option) *lockedDepositCase {
 	now := time.Now().UTC().Truncate(time.Second)
-	return sendLockedAt(t, patch, bobHasAccount, g, now, now.Add(24*time.Hour))
+	return sendLockedAt(t, patch, bobHasAccount, g, now, now.Add(24*time.Hour), opts...)
 }
 
 // sendLockedAt is sendLocked with the given genesis time and hash-lock
 // expiration. The simulator's clock starts at genesis and advances a second a
 // block.
-func sendLockedAt(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues, genesis, expire time.Time) *lockedDepositCase {
-	c := newLockedDepositCase(t, patch, bobHasAccount, g, genesis)
+func sendLockedAt(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues, genesis, expire time.Time, opts ...simulator.Option) *lockedDepositCase {
+	c := newLockedDepositCase(t, patch, bobHasAccount, g, genesis, opts...)
 	st := c.sim.BuildAndSubmitTxnSuccessfully(c.lockedSend(expire))
 	if bobHasAccount {
 		c.sim.StepUntil(
@@ -69,7 +69,7 @@ func sendLockedAt(t *testing.T, patch uint64, bobHasAccount bool, g *core.Global
 
 // newLockedDepositCase sets up alice, with 100 ACME, and bob, with a token
 // account if bobHasAccount, with the simulator's clock starting at genesis.
-func newLockedDepositCase(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues, genesis time.Time) *lockedDepositCase {
+func newLockedDepositCase(t *testing.T, patch uint64, bobHasAccount bool, g *core.GlobalValues, genesis time.Time, opts ...simulator.Option) *lockedDepositCase {
 	c := new(lockedDepositCase)
 	c.alice = url.MustParse("alice")
 	c.bob = url.MustParse("bob")
@@ -80,15 +80,17 @@ func newLockedDepositCase(t *testing.T, patch uint64, bobHasAccount bool, g *cor
 	if g == nil {
 		g = new(core.GlobalValues)
 	}
-	g.ExecutorVersion = ExecutorVersionV2Kourou
+	if g.ExecutorVersion == 0 {
+		g.ExecutorVersion = ExecutorVersionV2Kourou
+	}
 	if g.Globals == nil {
 		g.Globals = new(NetworkGlobals)
 	}
 	g.Globals.KourouPatch = patch
-	c.sim = NewSim(t,
+	c.sim = NewSim(t, append([]simulator.Option{
 		simulator.SimpleNetwork(t.Name(), 1, 1),
 		simulator.GenesisWith(genesis, g),
-	)
+	}, opts...)...)
 	sim := c.sim
 
 	MakeIdentity(t, sim.DatabaseFor(c.alice), c.alice, c.aliceKey[32:])
@@ -129,20 +131,21 @@ func TestFailedLockedDepositIsNotReleased(t *testing.T) {
 		c.sim.StepN(10)
 		require.Equal(t, int64(100*AcmePrecision), c.balance(t, c.alice), "the sender was refunded")
 
-		// Now the recipient creates the account and releases
 		MakeAccount(t, c.sim.DatabaseFor(c.bob), &TokenAccount{Url: c.bob.JoinPath("tokens"), TokenUrl: AcmeUrl()})
-		st := c.sim.BuildAndSubmitTxnSuccessfully(
-			build.Transaction().For(c.bob, "tokens").
-				ReleaseLockedOperation(c.locked).WithPreimage(c.preimage).
-				SignWith(c.bob, "book", "1").Version(1).Timestamp(2).PrivateKey(c.bobKey))
+		// Now the recipient creates the account and releases. Without the
+		// patch the release is not admitted (see TestReleaseAdmission), so put
+		// it in a block directly.
+		var id *url.TxID
 		if patch >= network.KourouPatch1 {
+			id = c.sim.BuildAndSubmitTxnSuccessfully(c.release(2)).TxID
 			c.sim.StepUntil(
-				Txn(st.TxID).Fails())
+				Txn(id).Fails())
 		} else {
+			id = c.inject(t, c.bob, c.release(2))
 			c.sim.StepUntil(
-				Txn(st.TxID).Succeeds())
+				Txn(id).Succeeds())
 		}
-		r := c.sim.QueryTransaction(st.TxID, nil)
+		r := c.sim.QueryTransaction(id, nil)
 		var msg string
 		if r.Error != nil {
 			msg = r.Error.Message

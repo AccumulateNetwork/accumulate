@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"math/big"
 	"strings"
+	"time"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/hash"
 	"gitlab.com/accumulatenetwork/accumulate/internal/database"
@@ -92,7 +93,77 @@ func (x UserSignature) Validate(batch *database.Batch, ctx *SignatureContext) (*
 	// are unchanged. Validate only runs from CheckTx, which is per-node policy,
 	// so no executor version is needed.
 	err = x.verifyCanPayFull(batch, ctx2)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
+	// Also admission policy
+	err = x.verifyHashLockAdmission(batch, ctx2, time.Now())
 	return nil, errors.UnknownError.Wrap(err)
+}
+
+const (
+	// hashLockMinAdmission and hashLockMaxAdmission bound how far out a hash
+	// lock may expire when a signature for the send is admitted. They are an
+	// hour inside the bounds that execution applies (10 minutes and 30 days).
+	hashLockMinAdmission = time.Hour + 10*time.Minute
+	hashLockMaxAdmission = 30*24*time.Hour - time.Hour
+)
+
+// verifyHashLockAdmission applies stricter rules to hash-locked sends and to
+// releases, at validation only, until the network turns on KourouPatch1. From
+// then on execution applies its own rules and this does nothing.
+//
+// It checks each user signature, not the transaction message, because the
+// transaction also travels with synthetic messages. Those must always be
+// admitted, or their sequence would stall. A transaction cannot execute without
+// a user signature, and that signature is only accepted by the signer's
+// partition, so every transaction passes through here at least once.
+func (x UserSignature) verifyHashLockAdmission(batch *database.Batch, ctx *userSigContext, now time.Time) error {
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+
+	switch body := ctx.transaction.Body.(type) {
+	case *protocol.SendTokens:
+		lock := ctx.transaction.Header.HashLock
+		if lock == nil || lock.Expiration == nil {
+			return nil // Without an expiration the body is refused
+		}
+
+		// Execution must come soon after the last signature
+		if ctx.transaction.Header.HoldUntil != nil {
+			return errors.BadRequest.With("a hash-locked send cannot be held")
+		}
+		until := lock.Expiration.Sub(now)
+		if until < hashLockMinAdmission || until > hashLockMaxAdmission {
+			return errors.BadRequest.WithFormat("hashlock expiration must be between %v and %v in the future", hashLockMinAdmission, hashLockMaxAdmission)
+		}
+
+	case *protocol.ReleaseLockedOperation:
+		if body.LockedTxID == nil {
+			return errors.BadRequest.With("locked transaction ID is required")
+		}
+
+		// The locked deposit is on the principal's partition. If that is not
+		// this partition its state cannot be checked.
+		partition, err := ctx.Executor.Router.RouteAccount(ctx.transaction.Header.Principal)
+		if err != nil {
+			return errors.BadRequest.WithFormat("route principal: %w", err)
+		}
+		if !strings.EqualFold(partition, ctx.Executor.Describe.PartitionId) {
+			return errors.BadRequest.With("a release must be signed on the partition of its principal")
+		}
+
+		status, err := batch.Transaction(body.LockedTxID.HashSlice()).Status().Get()
+		if err != nil {
+			return errors.UnknownError.WithFormat("load locked deposit status: %w", err)
+		}
+		if status.Code != errors.Delivered {
+			return errors.BadRequest.With("the locked deposit is not available for release")
+		}
+	}
+	return nil
 }
 
 // verifyCanPayFull verifies, at validation only, that the signer holds the
