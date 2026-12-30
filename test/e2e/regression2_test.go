@@ -421,10 +421,10 @@ func TestUpdateKeyWithDelegate(t *testing.T) {
 
 	UpdateAccount(t, sim.DatabaseFor(bob), bob.JoinPath("book", "1"), func(p *KeyPage) { p.Keys = nil; p.AddKeySpec(&KeySpec{Delegate: alice.JoinPath("book")}) })
 
-	st := sim.SubmitTxnSuccessfully(MustBuild(t,
+	st := injectEnvelopeTxn(t, sim, alice,
 		build.Transaction().For(bob, "book", "1").
 			UpdateKey(aliceKey, SignatureTypeED25519).
-			SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey)))
+			SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey))
 
 	sim.StepUntil(
 		Txn(st.TxID).Succeeds())

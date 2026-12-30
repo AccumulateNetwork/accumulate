@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.6.15
+
+Admission to the mempool and the node's admin endpoint are tightened. No
+executor version change, no encoding change, and no change to execution:
+history replays the same. Upgrade validators before followers.
+
+- UpdateKey is refused for a key page that requires more than one signature,
+  or whose page is on another partition than the signer, until the network
+  turns on KourouPatch1. Use UpdateKeyPage instead (#3579)
+- `/admin/halt` answers only direct requests from the same machine
+
+## 1.4.6.14
+
+Admission to the mempool is tightened again. No executor version change, no
+encoding change, and no change to execution: history replays the same. Upgrade
+validators before followers.
+
+- An envelope is refused if any of its messages fails, not only a user message
+  (#4673)
+- New hash-locked sends are refused, and releases have stricter admission
+  rules, until the network turns on KourouPatch1 (#4578, #4612)
+
 ## 1.4.6.13
 
 More malformed input is refused instead of crashing the node, and admission

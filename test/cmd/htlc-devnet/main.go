@@ -16,6 +16,7 @@
 // Important Notes:
 //   - The devnet MUST be running a binary built from current source code that includes
 //     the HTLC feature (TransactionTypeSyntheticLockedDeposit, ReleaseLockedOperation).
+//   - The devnet MUST have KourouPatch1 on. Until then hash-locked sends are refused.
 //   - If you see "Internal error" when sending locked tokens, the devnet binary is outdated.
 //   - Lite accounts require credits to sign transactions. The test adds credits using
 //     the AddCredits transaction, which itself requires credits (chicken-and-egg problem).

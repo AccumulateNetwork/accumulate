@@ -105,25 +105,7 @@ func (h *HttpService) start(inst *Instance) error {
 	api2 := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Handle admin endpoints
 		if r.URL.Path == "/admin/halt" {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.Method {
-			case http.MethodPost:
-				haltInst.RequestHaltAll()
-				_ = json.NewEncoder(w).Encode(HaltResponse{
-					Status:  "scheduled",
-					Message: "Node will halt after next major block",
-				})
-			case http.MethodDelete:
-				haltInst.CancelHaltAll()
-				_ = json.NewEncoder(w).Encode(HaltResponse{
-					Status:  "cancelled",
-					Message: "Halt request cancelled",
-				})
-			case http.MethodGet:
-				_ = json.NewEncoder(w).Encode(haltInst.GetHaltStatus())
-			default:
-				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			}
+			serveHalt(haltInst, w, r)
 			return
 		}
 

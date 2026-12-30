@@ -92,7 +92,107 @@ func (x UserSignature) Validate(batch *database.Batch, ctx *SignatureContext) (*
 	// are unchanged. Validate only runs from CheckTx, which is per-node policy,
 	// so no executor version is needed.
 	err = x.verifyCanPayFull(batch, ctx2)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
+	// Also admission policy
+	err = x.verifyHashLockAdmission(batch, ctx2)
+	if err != nil {
+		return nil, errors.UnknownError.Wrap(err)
+	}
+
+	// Also admission policy
+	err = x.verifyUpdateKeyAdmission(batch, ctx2)
 	return nil, errors.UnknownError.Wrap(err)
+}
+
+// verifyUpdateKeyAdmission refuses UpdateKey for a page that requires more than
+// one signature, at validation only, until the network turns on KourouPatch1.
+// From then on UpdateKey changes the page version and this does nothing. Keys
+// on such a page can be changed with UpdateKeyPage.
+//
+// Like verifyHashLockAdmission, it checks each user signature, not the
+// transaction message.
+func (x UserSignature) verifyUpdateKeyAdmission(batch *database.Batch, ctx *userSigContext) error {
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+	if ctx.transaction.Body.Type() != protocol.TransactionTypeUpdateKey {
+		return nil
+	}
+
+	// A held transaction executes later, when the page may have changed
+	if ctx.transaction.Header.HoldUntil != nil {
+		return errors.NotAllowed.With("a key update cannot be held")
+	}
+
+	// A delegate may sign on another partition, where the page's threshold
+	// cannot be checked
+	principal := ctx.transaction.Header.Principal
+	partition, err := ctx.Executor.Router.RouteAccount(principal)
+	if err != nil {
+		return errors.BadRequest.WithFormat("route principal: %w", err)
+	}
+	if !strings.EqualFold(partition, ctx.Executor.Describe.PartitionId) {
+		return errors.NotAllowed.With("a key update must be signed on the partition of its page; use UpdateKeyPage")
+	}
+
+	var page *protocol.KeyPage
+	err = batch.Account(principal).Main().GetAs(&page)
+	if err != nil {
+		return errors.UnknownError.WithFormat("load key page: %w", err)
+	}
+	if page.GetSignatureThreshold() > 1 {
+		return errors.NotAllowed.With("the key page requires multiple signatures; use UpdateKeyPage")
+	}
+	return nil
+}
+
+// verifyHashLockAdmission refuses hash-locked sends and applies stricter rules
+// to releases, at validation only, until the network turns on KourouPatch1.
+// From then on execution applies its own rules and this does nothing.
+//
+// It checks each user signature, not the transaction message, because the
+// transaction also travels with synthetic messages. Those must always be
+// admitted, or their sequence would stall. A transaction cannot execute without
+// a user signature, and that signature is only accepted by the signer's
+// partition, so every transaction passes through here at least once.
+func (x UserSignature) verifyHashLockAdmission(batch *database.Batch, ctx *userSigContext) error {
+	if ctx.GetActiveGlobals().KourouPatchEnabled(network.KourouPatch1) {
+		return nil
+	}
+
+	switch body := ctx.transaction.Body.(type) {
+	case *protocol.SendTokens:
+		if ctx.transaction.Header.HashLock != nil {
+			return errors.NotAllowed.With("hash-locked sends are not enabled on this network")
+		}
+
+	case *protocol.ReleaseLockedOperation:
+		if body.LockedTxID == nil {
+			return errors.BadRequest.With("locked transaction ID is required")
+		}
+
+		// The locked deposit is on the principal's partition. If that is not
+		// this partition its state cannot be checked.
+		partition, err := ctx.Executor.Router.RouteAccount(ctx.transaction.Header.Principal)
+		if err != nil {
+			return errors.BadRequest.WithFormat("route principal: %w", err)
+		}
+		if !strings.EqualFold(partition, ctx.Executor.Describe.PartitionId) {
+			return errors.BadRequest.With("a release must be signed on the partition of its principal")
+		}
+
+		status, err := batch.Transaction(body.LockedTxID.HashSlice()).Status().Get()
+		if err != nil {
+			return errors.UnknownError.WithFormat("load locked deposit status: %w", err)
+		}
+		if status.Code != errors.Delivered {
+			return errors.BadRequest.With("the locked deposit is not available for release")
+		}
+	}
+	return nil
 }
 
 // verifyCanPayFull verifies, at validation only, that the signer holds the

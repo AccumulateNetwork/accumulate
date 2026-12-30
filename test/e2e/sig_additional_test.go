@@ -88,7 +88,7 @@ func TestUpdateKeyAdditionalAuthority(t *testing.T) {
 	})
 
 	// Update the key
-	st := sim.BuildAndSubmitSuccessfully(
+	st := injectEnvelope(t, sim, alice,
 		build.Transaction().For(alice, "book", "1").
 			AdditionalAuthority(bob, "book").
 			UpdateKey(otherKey, SignatureTypeED25519).
@@ -101,7 +101,7 @@ func TestUpdateKeyAdditionalAuthority(t *testing.T) {
 		Txn(st[0].TxID).IsPending())
 
 	// Sign with the other authority
-	st = sim.BuildAndSubmitSuccessfully(
+	st = injectEnvelope(t, sim, bob,
 		build.SignatureForTxID(st[0].TxID).Load(sim.Query()).
 			Url(bob, "book", "1").Version(1).Timestamp(&timestamp).PrivateKey(bobKey))
 

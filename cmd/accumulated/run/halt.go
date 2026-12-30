@@ -7,7 +7,10 @@
 package run
 
 import (
+	"encoding/json"
 	"log/slog"
+	"net"
+	"net/http"
 	"sync/atomic"
 
 	"gitlab.com/accumulatenetwork/accumulate/internal/core/events"
@@ -90,4 +93,66 @@ type HaltStatus struct {
 type HaltResponse struct {
 	Status  string `json:"status"`
 	Message string `json:"message,omitempty"`
+}
+
+// haltTarget is the part of [Instance] that [serveHalt] uses.
+type haltTarget interface {
+	RequestHaltAll()
+	CancelHaltAll()
+	GetHaltStatus() HaltStatus
+}
+
+// serveHalt handles requests to schedule, cancel or query a halt. Only a
+// program on the same machine may use it.
+func serveHalt(inst haltTarget, w http.ResponseWriter, r *http.Request) {
+	if !isDirectLocalRequest(r) {
+		http.NotFound(w, r)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method {
+	case http.MethodPost:
+		inst.RequestHaltAll()
+		_ = json.NewEncoder(w).Encode(HaltResponse{
+			Status:  "scheduled",
+			Message: "Node will halt after next major block",
+		})
+	case http.MethodDelete:
+		inst.CancelHaltAll()
+		_ = json.NewEncoder(w).Encode(HaltResponse{
+			Status:  "cancelled",
+			Message: "Halt request cancelled",
+		})
+	case http.MethodGet:
+		_ = json.NewEncoder(w).Encode(inst.GetHaltStatus())
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// isDirectLocalRequest returns true if the request came from this machine and
+// was not forwarded by a proxy. A reverse proxy on this machine also connects
+// over loopback, so a request that carries a forwarding header, or that names
+// a host other than this machine, is not local. A proxy that adds no forwarding
+// header and rewrites the host must not forward /admin/.
+func isDirectLocalRequest(r *http.Request) bool {
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "Via"} {
+		if len(r.Header.Values(h)) > 0 {
+			return false
+		}
+	}
+	return isLoopbackHost(r.RemoteAddr) && isLoopbackHost(r.Host)
+}
+
+func isLoopbackHost(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

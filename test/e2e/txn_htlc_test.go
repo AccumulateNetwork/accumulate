@@ -210,7 +210,7 @@ func TestHTLC_SuccessfulRelease_SHA256(t *testing.T) {
 	expiration := time.Now().Add(24 * time.Hour)
 
 	// Alice sends locked tokens to Bob
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -277,7 +277,7 @@ func TestHTLC_SuccessfulRelease_SHA256D(t *testing.T) {
 	expiration := time.Now().Add(24 * time.Hour)
 
 	// Alice sends locked tokens using SHA256D
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256D(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -340,7 +340,7 @@ func TestHTLC_SuccessfulRelease_HASH160(t *testing.T) {
 	expiration := time.Now().Add(24 * time.Hour)
 
 	// Alice sends locked tokens using HASH160
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockHASH160(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -396,7 +396,7 @@ func TestHTLC_WrongPreimage(t *testing.T) {
 	hash := sha256.Sum256(preimage)
 	expiration := time.Now().Add(24 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -460,7 +460,7 @@ func TestHTLC_UnauthorizedRelease(t *testing.T) {
 	hash := sha256.Sum256(preimage)
 	expiration := time.Now().Add(24 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -511,7 +511,7 @@ func TestHTLC_DoubleRelease(t *testing.T) {
 	hash := sha256.Sum256(preimage)
 	expiration := time.Now().Add(24 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -577,7 +577,7 @@ func TestHTLC_CrossPartition(t *testing.T) {
 	hash := sha256.Sum256(preimage)
 	expiration := time.Now().Add(24 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -634,7 +634,7 @@ func TestHTLC_LiteAccountRecipient(t *testing.T) {
 	hash := sha256.Sum256(preimage)
 	expiration := time.Now().Add(24 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bobLiteTokenUrl).
@@ -700,7 +700,7 @@ func TestHTLC_ExpirationRegistration(t *testing.T) {
 	expiration := time.Now().Add(24 * time.Hour)
 
 	// Alice sends locked tokens to Bob
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(10, AcmePrecisionPower).To(bob, "tokens").
@@ -772,13 +772,14 @@ func TestHTLC_ValidationErrors(t *testing.T) {
 		// Only 5 minutes - less than the 10-minute minimum
 		expiration := time.Now().Add(5 * time.Minute)
 
-		st := sim.BuildAndSubmitTxn(
+		st := injectTxn(t, sim, alice,
 			build.Transaction().For(alice, "tokens").
 				HashLockSHA256(hash, expiration).
 				SendTokens(10, AcmePrecisionPower).To("bob/tokens").
 				SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey))
 
 		sim.StepUntil(Txn(st.TxID).Fails())
+		require.ErrorContains(t, sim.QueryTransaction(st.TxID, nil).Error, "at least 10 minutes in the future")
 	})
 
 	t.Run("HashLockExpirationTooFar", func(t *testing.T) {
@@ -799,13 +800,14 @@ func TestHTLC_ValidationErrors(t *testing.T) {
 		// 60 days - more than the 30-day maximum
 		expiration := time.Now().Add(60 * 24 * time.Hour)
 
-		st := sim.BuildAndSubmitTxn(
+		st := injectTxn(t, sim, alice,
 			build.Transaction().For(alice, "tokens").
 				HashLockSHA256(hash, expiration).
 				SendTokens(10, AcmePrecisionPower).To("bob/tokens").
 				SignWith(alice, "book", "1").Version(1).Timestamp(1).PrivateKey(aliceKey))
 
 		sim.StepUntil(Txn(st.TxID).Fails())
+		require.ErrorContains(t, sim.QueryTransaction(st.TxID, nil).Error, "cannot exceed 30 days")
 	})
 }
 
@@ -862,7 +864,7 @@ func TestHTLC_CrossChainSwap_AccumulateInitiated(t *testing.T) {
 	acmeAmount := int64(100) // 100 ACME
 	acmeExpiration := time.Now().Add(48 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, acmeExpiration).
 			SendTokens(acmeAmount, AcmePrecisionPower).To(bob, "tokens").
@@ -1001,7 +1003,7 @@ func TestHTLC_CrossChainSwap_EthereumInitiated(t *testing.T) {
 	acmeAmount := int64(100) // 100 ACME
 	acmeExpiration := time.Now().Add(24 * time.Hour)
 
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, acmeExpiration). // Use the same hash from Bob's ETH lock
 			SendTokens(acmeAmount, AcmePrecisionPower).To(bob, "tokens").
@@ -1135,7 +1137,7 @@ func TestHTLC_CrossChainSwap_WrongPreimage(t *testing.T) {
 
 	// Alice locks ACME
 	expiration := time.Now().Add(24 * time.Hour)
-	st := sim.BuildAndSubmitTxnSuccessfully(
+	st := injectTxn(t, sim, alice,
 		build.Transaction().For(alice, "tokens").
 			HashLockSHA256(hash, expiration).
 			SendTokens(100, AcmePrecisionPower).To(bob, "tokens").
@@ -1222,7 +1224,7 @@ func TestHTLC_CrossChainSwap_MultipleSwaps(t *testing.T) {
 
 		// Lock ACME
 		expiration := time.Now().Add(24 * time.Hour)
-		st := sim.BuildAndSubmitTxnSuccessfully(
+		st := injectTxn(t, sim, alice,
 			build.Transaction().For(alice, "tokens").
 				HashLockSHA256(swaps[i].hash, expiration).
 				SendTokens(swaps[i].amount, AcmePrecisionPower).To(bob, "tokens").
